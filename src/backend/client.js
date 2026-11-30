@@ -1,8 +1,7 @@
-// Talks to a "bring your own backend" Worker (see worker/src/index.js).
-// The viewer stays static: the backend URL comes from ?backend=, and the write
-// key is pasted by the user and kept only in this browser's localStorage.
-
-const KEY_STORAGE_PREFIX = 'nooscope:backend-key:';
+// Talks to a "bring your own backend" (see byo-backend/: a Cloudflare Worker and
+// a plain Node server implement the same interface). The viewer stays static:
+// the backend URL comes from ?backend=. There are no keys yet; the backend's
+// owner decides whether it accepts uploads.
 
 export function createBackend(rawUrl) {
     const base = rawUrl.replace(/\/+$/, '');
@@ -33,26 +32,17 @@ export function createBackend(rawUrl) {
             return request(`/datasets/${encodeURIComponent(name)}`);
         },
 
-        save(name, data, { key, title }) {
+        save(name, data, { title }) {
             const body = JSON.stringify(data);
             return request(`/datasets/${encodeURIComponent(name)}`, {
                 method: 'PUT',
                 headers: {
-                    'Authorization': `Bearer ${key}`,
                     'Content-Type': 'application/json',
                     'X-Nooscope-Title': encodeURIComponent(title || name),
                     'X-Nooscope-Points': String(data.points?.length ?? ''),
                 },
                 body,
             });
-        },
-
-        getSavedKey() {
-            try { return localStorage.getItem(KEY_STORAGE_PREFIX + base) || ''; } catch { return ''; }
-        },
-
-        setSavedKey(key) {
-            try { localStorage.setItem(KEY_STORAGE_PREFIX + base, key); } catch { /* storage blocked */ }
         },
     };
 }

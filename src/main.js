@@ -134,8 +134,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const dataUrl = params.get('data');
     if (dataUrl) loadFromUrl(dataUrl);
 
-    // ?backend=<worker-url>: read (and, with a write key, save) datasets on a
-    // backend someone else owns. ?dataset=<name> opens one straight away.
+    // ?backend=<backend-url>: list, open and (if its owner allows uploads) save
+    // datasets on a backend someone owns. ?dataset=<name> opens one straight away.
     const backendUrl = params.get('backend');
     if (backendUrl) {
         setupBackendPanel({

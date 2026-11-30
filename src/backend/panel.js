@@ -1,6 +1,6 @@
 import { createBackend, toDatasetName } from './client.js';
 
-// Wires the #backend-panel in viewer.html to a backend Worker.
+// Wires the #backend-panel in viewer.html to a backend (see byo-backend/).
 //   loadVisualization(data) – hands a file to the viewer (returns true if it loaded)
 //   getCurrent()            – { data, title } of what's on screen, or null
 export function setupBackendPanel({ backendUrl, initialDataset, loadVisualization, getCurrent, showLoading, showError }) {
@@ -9,7 +9,6 @@ export function setupBackendPanel({ backendUrl, initialDataset, loadVisualizatio
     const panel = document.getElementById('backend-panel');
     const select = document.getElementById('backend-dataset-select');
     const nameInput = document.getElementById('backend-save-name');
-    const keyInput = document.getElementById('backend-key-input');
     const saveButton = document.getElementById('backend-save-button');
     const status = document.getElementById('backend-status');
     const copyButton = document.getElementById('backend-copy-link');
@@ -34,8 +33,6 @@ export function setupBackendPanel({ backendUrl, initialDataset, loadVisualizatio
 
     panel.classList.remove('hidden');
     document.getElementById('backend-url').textContent = backend.url;
-    keyInput.value = backend.getSavedKey();
-    keyInput.addEventListener('input', () => backend.setSavedKey(keyInput.value.trim()));
 
     // Keep ?dataset= in the address bar so the current URL is the share link.
     function setUrlDataset(name) {
@@ -88,14 +85,12 @@ export function setupBackendPanel({ backendUrl, initialDataset, loadVisualizatio
         if (!current) { setStatus('Load a visualization first (choose a file or drop one in).', 'error'); return; }
 
         const name = toDatasetName(nameInput.value || current.title);
-        const key = keyInput.value.trim();
         if (!name) { setStatus('Give the dataset a name.', 'error'); return; }
-        if (!key) { setStatus('Paste the write key first.', 'error'); return; }
 
         saveButton.disabled = true;
         setStatus(`Saving "${name}"...`);
         try {
-            await backend.save(name, current.data, { key, title: current.title });
+            await backend.save(name, current.data, { title: current.title });
             setUrlDataset(name);
             nameInput.value = name;
             setStatus(`Saved "${name}". Use "Copy share link" below to share it.`, 'ok');

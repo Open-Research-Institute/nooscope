@@ -1,14 +1,16 @@
-// A "bring your own backend" for the nooscope viewer.
+// A "bring your own backend" for the nooscope viewer (Cloudflare Worker version).
+// A plain Node version with the same interface lives in ../node/.
 //
 // Whoever deploys this Worker owns the data. The static viewer talks to it via
 // viewer.html?backend=<this worker's URL>.
 //
-//   GET  /datasets          -> [{ name, title, pointCount, savedAt }]   (anyone)
-//   GET  /datasets/:name    -> the visualization file, as saved         (anyone)
-//   PUT  /datasets/:name    -> save/overwrite a visualization file      (needs the write key)
+//   GET  /datasets          -> [{ name, title, pointCount, savedAt }]
+//   GET  /datasets/:name    -> the visualization file, as saved
+//   PUT  /datasets/:name    -> save/overwrite a visualization file (only if uploads are on)
 //
-// The write key is a secret set by the owner (`wrangler secret put WRITE_KEY`)
-// and shared out of band. Requests send it as `Authorization: Bearer <key>`.
+// There are no accounts or keys yet: the backend URL is the secret, like an
+// unlisted video. Uploads are OFF by default (read-only). The owner turns them on
+// with the ALLOW_UPLOADS variable in wrangler.toml. Proper auth comes later.
 //
 // Storage is Workers KV (binding DATASETS): one key per dataset, with the list
 // fields kept in KV metadata so listing never has to read the files themselves.
@@ -21,7 +23,7 @@ const MAX_BYTES = 25 * 1024 * 1024; // KV's per-value limit
 const CORS = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, PUT, OPTIONS',
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Nooscope-Title, X-Nooscope-Points',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Nooscope-Title, X-Nooscope-Points',
     'Access-Control-Max-Age': '86400',
 };
 
@@ -36,15 +38,8 @@ function error(status, message) {
     return json({ error: message }, status);
 }
 
-async function keyMatches(request, env) {
-    if (!env.WRITE_KEY) return false; // no key configured = read-only backend
-    const header = request.headers.get('Authorization') || '';
-    const given = header.startsWith('Bearer ') ? header.slice(7) : '';
-    const enc = new TextEncoder();
-    const a = enc.encode(given);
-    const b = enc.encode(env.WRITE_KEY);
-    if (a.byteLength !== b.byteLength) return false;
-    return crypto.subtle.timingSafeEqual(a, b);
+function uploadsAllowed(env) {
+    return String(env.ALLOW_UPLOADS || '').toLowerCase() === 'true';
 }
 
 async function listDatasets(env) {
@@ -66,8 +61,7 @@ async function getDataset(env, name) {
 }
 
 async function putDataset(request, env, name) {
-    if (!env.WRITE_KEY) return error(403, 'This backend is read-only (its owner has not set a write key).');
-    if (!(await keyMatches(request, env))) return error(401, 'Missing or wrong write key.');
+    if (!uploadsAllowed(env)) return error(403, 'This backend is read-only (its owner has not turned uploads on).');
 
     const length = Number(request.headers.get('Content-Length'));
     if (!length) return error(411, 'Content-Length is required.');
