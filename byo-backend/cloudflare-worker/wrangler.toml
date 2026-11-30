@@ -1,0 +1,15 @@
+name = "nooscope-backend"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# Create the namespace once with:
+#   npx wrangler kv namespace create DATASETS
+# then paste the id it prints below.
+[[kv_namespaces]]
+binding = "DATASETS"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+# Uploads (PUT) are off unless this is "true". Anyone who has the Worker's URL can
+# then save datasets, so share the URL only with people you trust.
+[vars]
+ALLOW_UPLOADS = "false"
