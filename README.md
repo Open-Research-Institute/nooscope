@@ -2,6 +2,8 @@
 
 Toolkit for visualizing idea spaces & their evolution over time.
 
+<img width="600" height="auto" alt="twitter-spikes-gif" src="https://github.com/user-attachments/assets/8e3c47bc-acff-4c15-a851-69fda60493d4" />
+
 1. Data is scraped by one or more sources and normalized into a standard message format
 2. Semantic embeddings and 2D projection is computed
 3. A stateless viewer can visualize that final output
