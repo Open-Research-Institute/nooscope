@@ -12,6 +12,8 @@ Any server that speaks the interface below works. Two reference implementations:
 | [`cloudflare-worker/`](cloudflare-worker/) | Cloudflare Workers (free plan) | Workers KV |
 | [`node/`](node/) | anything with Node 18+, one file, no dependencies | files in a folder |
 
+A third folder is a different kind of backend: [`relay/`](relay/) stores nothing. It lets the run page (`run.html`) collect from sources whose APIs a browser can't call (Community Archive, Substack), and passes their answers back. See its README.
+
 ## The interface
 
 | Request | Does |

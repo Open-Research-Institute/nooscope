@@ -1,8 +1,10 @@
 // Community Archive API v1 client — https://analytics.community-archive.org/v1/openapi.json
 //
-// Runs from Node only (scripts/collect-communityarchive.mjs), never in the browser: the API sends
-// no CORS headers, and its own docs say "Keep keys on servers and in scripts; never ship one in
-// browser or app code." The key comes from CA_API_KEY (env or .env).
+// Runs from Node (scripts/collect-communityarchive.mjs, key from CA_API_KEY) and from the browser
+// run page (run.html, the user's own key). The API sends no CORS headers, so the browser can't call
+// it directly: it goes through a relay (byo-backend/relay) by passing that relay as apiBase.
+// The API's docs say "Keep keys on servers and in scripts; never ship one in browser or app code."
+// The run page never ships a key: each user types their own, and it stays in their browser.
 //
 // Limits (per key): 60 requests/minute, 20,000/UTC day, 2 concurrent per account. Requests here
 // run one at a time and are spaced to stay under the per-minute limit; 429/503 honour Retry-After.
@@ -34,14 +36,14 @@ export function checkKeyShape(apiKey) {
     if (!/^cak_\S+$/.test(apiKey)) throw new CommunityArchiveError(`CA_API_KEY doesn't look like a Community Archive key (they start with "cak_"). Check .env.`, { code: 'bad_key_shape' });
 }
 
-export function createClient({ apiKey, onLog } = {}) {
+export function createClient({ apiKey, onLog, apiBase = API_BASE } = {}) {
     checkKeyShape(apiKey);
 
     let lastRequestAt = 0;
     let requestCount = 0;
 
     async function get(path, params = {}) {
-        const url = new URL(API_BASE + path);
+        const url = new URL(apiBase.replace(/\/$/, '') + path);
         for (const [k, v] of Object.entries(params)) {
             if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v));
         }
