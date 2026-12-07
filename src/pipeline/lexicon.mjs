@@ -27,9 +27,12 @@ const URL_RE = /https?:\/\/\S+/g;
 const MENTION_RE = /@\w+/g;
 // One extended-pictographic emoji (+ optional variation selector), or a run
 // of letters/digits with optional internal apostrophes ("don't", "flock's")
-// — both straight and curly, since scraped text mixes both.
+// — both straight and curly, since scraped text mixes both. tokenize() turns
+// curly ones into straight ones, so "don’t" and "don't" are one word and both
+// match STOPWORDS (which is written with straight apostrophes).
 const VARIATION_SELECTOR_16 = String.fromCodePoint(0xfe0f);
-const APOSTROPHE = `['${String.fromCodePoint(0x2019)}]`;
+const CURLY_APOSTROPHE = String.fromCodePoint(0x2019);
+const APOSTROPHE = `['${CURLY_APOSTROPHE}]`;
 const TOKEN_RE = new RegExp(
     `\\p{Extended_Pictographic}${VARIATION_SELECTOR_16}?|[\\p{L}\\p{N}]+(?:${APOSTROPHE}[\\p{L}]+)*`,
     'gu',
@@ -37,7 +40,7 @@ const TOKEN_RE = new RegExp(
 
 export function tokenize(text) {
     const cleaned = text.replace(URL_RE, ' ').replace(MENTION_RE, ' ').toLowerCase();
-    return cleaned.match(TOKEN_RE) || [];
+    return (cleaned.match(TOKEN_RE) || []).map((t) => t.replaceAll(CURLY_APOSTROPHE, "'"));
 }
 
 function round(n, places) {
