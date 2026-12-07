@@ -77,6 +77,7 @@ export default defineConfig({
         youtube: resolve(rootDir, 'youtube.html'),
         hackernews: resolve(rootDir, 'hackernews.html'),
         lexicon: resolve(rootDir, 'lexicon.html'),
+        run: resolve(rootDir, 'run.html'),
       },
     },
   },

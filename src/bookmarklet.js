@@ -22,6 +22,9 @@ import scraperCode from './generated/twitter-scraper.js?raw';
 const blueskyImportUrl = new URL('bluesky.html', window.location.href).href;
 const youtubeImportUrl = new URL('youtube.html', window.location.href).href;
 const hackernewsImportUrl = new URL('hackernews.html', window.location.href).href;
+// Where the X scraper hands its posts (run.html, via postMessage). Set as a global before the
+// scraper runs, because the scraper is injected into x.com and can't work out our address itself.
+const runPageUrl = new URL('run.html', window.location.href).href;
 const dispatchCode = `if (location.hostname.indexOf('bsky.app') !== -1) {
     window.open('${blueskyImportUrl}?import=' + encodeURIComponent(location.href), '_blank');
 } else if (location.hostname.indexOf('youtube.com') !== -1 || location.hostname.indexOf('youtu.be') !== -1) {
@@ -29,6 +32,7 @@ const dispatchCode = `if (location.hostname.indexOf('bsky.app') !== -1) {
 } else if (location.hostname.indexOf('ycombinator.com') !== -1) {
     window.open('${hackernewsImportUrl}?import=' + encodeURIComponent(location.href), '_blank');
 } else {
+    window.__nooscopeRunUrl = '${runPageUrl}';
     ${scraperCode}
 }`;
 
