@@ -1,19 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { messagesToViewerItems } from '../shared/toViewerItem.js';
-
-const OPENAI_EMBEDDINGS_URL = 'https://api.openai.com/v1/embeddings';
-const MODEL_NAME = 'text-embedding-3-small';
-const BATCH_SIZE = 100;
-
-function sourceLabelFor(context, fileName, usedLabels) {
-    const base = (context.collector === 'twitter' && context.source?.author)
-        ? `Twitter (@${context.source.author})`
-        : context.collector.charAt(0).toUpperCase() + context.collector.slice(1);
-    const label = usedLabels.has(base) ? `${base} (${fileName})` : base;
-    usedLabels.add(label);
-    return label;
-}
+import { MODEL_NAME, batchRanges, stageItems, fetchEmbeddingBatch } from './embedShared.js';
 
 // The OpenAI API can return embeddings as base64-encoded strings instead of
 // float arrays (observed inconsistently across requests, and some entries in
@@ -56,25 +43,11 @@ async function embedTexts(texts, { apiKey, cacheFile, onProgress }) {
         }
     });
 
-    for (let start = 0; start < uncachedTexts.length; start += BATCH_SIZE) {
-        const batch = uncachedTexts.slice(start, start + BATCH_SIZE);
-        onProgress?.(Math.min(start + BATCH_SIZE, uncachedTexts.length), uncachedTexts.length);
+    for (const [start, end] of batchRanges(uncachedTexts)) {
+        const batch = uncachedTexts.slice(start, end);
+        onProgress?.(end, uncachedTexts.length);
 
-        const response = await fetch(OPENAI_EMBEDDINGS_URL, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${apiKey}`,
-            },
-            body: JSON.stringify({ model: MODEL_NAME, input: batch, encoding_format: 'float' }),
-        });
-        const data = await response.json();
-        if (!response.ok) {
-            throw new Error(data.error?.message || `OpenAI embeddings request failed (${response.status})`);
-        }
-
-        const vectors = new Array(batch.length);
-        for (const item of data.data) vectors[item.index] = item.embedding;
+        const vectors = await fetchEmbeddingBatch(batch, { apiKey });
 
         for (let j = 0; j < batch.length; j++) {
             cache[batch[j]] = { embedding: vectors[j], model: MODEL_NAME, timestamp: Date.now() };
@@ -100,28 +73,7 @@ export async function embedItems(stagedFiles, { apiKey, cacheDir = '.cache', onL
     if (!apiKey) throw new Error('embedItems: apiKey is required (set OPENAI_API_KEY)');
     if (!stagedFiles || stagedFiles.length === 0) throw new Error('embedItems: no input files given');
 
-    const usedLabels = new Set();
-    const sources = [];
-    const allItems = [];
-
-    stagedFiles.forEach((file, i) => {
-        const { context, messages, fileName } = file;
-        const items = messagesToViewerItems(messages, i);
-        const kept = items.filter(item => item.content && item.content.trim());
-        const skipped = items.length - kept.length;
-        onLog?.(`${fileName}: ${kept.length} messages${skipped ? ` (${skipped} skipped, empty text)` : ''}`);
-
-        allItems.push(...kept);
-        sources.push({
-            id: i,
-            collector: context.collector,
-            source: context.source,
-            fileName,
-            label: sourceLabelFor(context, fileName, usedLabels),
-        });
-    });
-
-    if (allItems.length === 0) throw new Error('No messages with text to embed.');
+    const { sources, items: allItems } = stageItems(stagedFiles, { onLog });
 
     const cacheFile = path.join(cacheDir, 'embeddings.json');
     const texts = allItems.map(item => item.content);
