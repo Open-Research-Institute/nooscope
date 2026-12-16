@@ -23,12 +23,13 @@ This repo contains the following scrapers/collectors:
 - YouTube - supports shorts or regular videos
 - Hacker News - all replies (not just top level) 
 - Community Archive - tweets in a time window or from one account, via its API (command line: `npm run collect:ca`)
+- Substack - every free essay from one publication (command line: `npm run collect:substack -- <publication>`)
 
 To be worked on next:
 
 - LinkedIn
 - A reddit thread
-- Substack comments 
+- Substack comments (essays are collected; comments aren't yet)
 - Instagram post
 - Threads post
 - Facebook post

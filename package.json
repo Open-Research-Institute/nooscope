@@ -15,6 +15,7 @@
     "pipeline": "node scripts/pipeline.mjs",
     "lexicon": "node scripts/lexicon.mjs",
     "collect:ca": "node scripts/collect-communityarchive.mjs",
+    "collect:substack": "node scripts/collect-substack.mjs",
     "check": "node scripts/check-posts.mjs"
   },
   "devDependencies": {
