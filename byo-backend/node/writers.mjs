@@ -134,6 +134,6 @@ export function isWriter(dataDir, req) {
     return sessionFromRequest(dataDir, req) !== null;
 }
 
-export function sessionCookie(sessionId) {
-    return `${SESSION_COOKIE}=${sessionId}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_MAX_AGE_S}`;
+export function sessionCookie(sessionId, { secure = false } = {}) {
+    return `${SESSION_COOKIE}=${sessionId}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_MAX_AGE_S}${secure ? '; Secure' : ''}`;
 }

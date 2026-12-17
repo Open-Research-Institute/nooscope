@@ -298,6 +298,8 @@ export async function startServer({
                 let name = '';
                 try { name = decodeURIComponent(parts[1]); } catch { /* falls through to the name check */ }
                 if (!NAME_RE.test(name)) return send(req, res, 400, { error: 'Dataset names are 1-64 chars of a-z, 0-9, "-" or "_", starting with a letter or digit.' });
+                // writers.json lives in the same folder; never serve or overwrite it as a dataset.
+                if (name === 'writers') return send(req, res, 404, { error: 'No dataset named "writers".' });
                 if (req.method === 'GET') return getDataset(req, res, dataDir, name);
                 if (req.method === 'PUT') return await putDataset(req, res, dataDir, name);
                 return send(req, res, 405, { error: 'Use GET or PUT on /datasets/:name.' });
@@ -332,7 +334,9 @@ export async function startServer({
                 const result = acceptInvite(dataDir, parts[1]);
                 if (result.error) return html(res, 400, 'That invite link is not usable', result.error);
                 log(`invite accepted: ${result.email}`);
-                res.writeHead(302, { 'Set-Cookie': sessionCookie(result.session.id), Location: '/' });
+                const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+                const secure = proto === 'https' || Boolean(req.socket.encrypted);
+                res.writeHead(302, { 'Set-Cookie': sessionCookie(result.session.id, { secure }), Location: '/' });
                 return res.end();
             }
 
