@@ -17,11 +17,42 @@
 // DATA_DIR (default ./datasets) is where the server keeps its data; the command reads the same
 // folder, so run it with the same DATA_DIR the service uses.
 
+// The service is configured with /etc/nooscope.env so it can run as another user. Reading the
+// same file here means the command needs no DATA_DIR=... prefix and knows the public address:
+//
+//   nooscope invite someone@example.org
+//
+// Files are read only when the command's user may read them; anything set in the real
+// environment wins over the file. NOOSCOPE_ENV points at a different file.
+import fs from 'node:fs';
 import path from 'node:path';
 import { createInvite, listWriters, revoke } from '../node/writers.mjs';
 
+function loadEnvFile() {
+    const file = process.env.NOOSCOPE_ENV || '/etc/nooscope.env';
+    let text;
+    try { text = fs.readFileSync(file, 'utf8'); } catch { return; }
+    for (const line of text.split(/\r?\n/)) {
+        const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/);
+        if (!match) continue;
+        let value = match[2];
+        if (/^".*"$/.test(value) || /^'.*'$/.test(value)) value = value.slice(1, -1);
+        if (process.env[match[1]] === undefined) process.env[match[1]] = value;
+    }
+}
+loadEnvFile();
+
 const DATA_DIR = path.resolve(process.env.DATA_DIR || './datasets');
 const PORT = Number(process.env.PORT) || 8787;
+
+// Accept "nooscope.openresearchinstitute.org", "//host", or a full URL.
+function normalizeBase(value) {
+    const raw = String(value || '').trim().replace(/\/+$/, '');
+    if (!raw) return '';
+    if (/^https?:\/\//i.test(raw)) return raw;
+    if (raw.startsWith('//')) return `https:${raw}`;
+    return `https://${raw}`;
+}
 
 function usage() {
     console.log(`nooscope — the nooscope server and its writer list
@@ -29,7 +60,7 @@ function usage() {
   nooscope                       run the server
   nooscope invite <email>        print a one-use invite link
        [--expires <hours>]       how long the link stays usable (default 24)
-       [--base <url>]            address to print in the link
+       [--base <url>]            address to print in the link (also the second word, if you like)
   nooscope writers               who may write
   nooscope revoke <email>        take someone off the list
 
@@ -37,7 +68,9 @@ function usage() {
   nooscope collect ca --account <name>
   nooscope collect ca --last <hours>
 
-DATA_DIR=${DATA_DIR}`);
+Uses DATA_DIR and NOOSCOPE_PUBLIC_URL from the environment, or from /etc/nooscope.env.
+DATA_DIR=${DATA_DIR}
+public address: ${process.env.NOOSCOPE_PUBLIC_URL || '(none set; pass --base)'}`);
 }
 
 // Pull "--flag value" pairs out of an argument list, leaving the plain words.
@@ -76,10 +109,13 @@ switch (command) {
     case 'invite': {
         const { flags, rest } = parseFlags(args);
         const email = rest[0];
-        if (!email) fail('Which email? nooscope invite <email> [--expires <hours>]');
+        if (!email) fail('Which email? nooscope invite <email> [public-address]');
+
+        const rawBase = flags.base || rest[1] || process.env.NOOSCOPE_PUBLIC_URL;
+        const base = rawBase ? normalizeBase(rawBase) : `http://localhost:${PORT}`;
+        if (!rawBase) console.error(`note: no public address set; using ${base}. Add NOOSCOPE_PUBLIC_URL to ${process.env.NOOSCOPE_ENV || '/etc/nooscope.env'} or pass it: nooscope invite <email> <address>`);
 
         const invite = createInvite(DATA_DIR, email, { hours: flags.expires ?? 24 });
-        const base = String(flags.base || process.env.NOOSCOPE_PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/+$/, '');
         const when = new Date(invite.expiresAt).toISOString();
 
         console.log(`Invite for ${invite.email}, good for ${invite.hours} hour${invite.hours === 1 ? '' : 's'} (until ${when}):`);

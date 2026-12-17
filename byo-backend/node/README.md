@@ -31,6 +31,8 @@ Files:
 | `CA_API_KEY` | — | this server's Community Archive key; enables collecting for the CA |
 | `MAX_POSTS` | `0` | collect at most this many Substack essays (0 = all) |
 | `ALLOW_ORIGIN` | `*` | `*` keeps the old cross-origin reads; set to one origin (e.g. `http://localhost:3000`) to allow that origin's browser to send the writer cookie |
+| `NOOSCOPE_PUBLIC_URL` | — | the address printed in invite links, e.g. `https://nooscope.example.org` (the command reads it from `/etc/nooscope.env`) |
+| `NOOSCOPE_ENV` | `/etc/nooscope.env` | where the `nooscope` command reads `DATA_DIR`, `NOOSCOPE_PUBLIC_URL`, `CA_API_KEY`, ... from, when readable |
 
 ## Routes
 
@@ -56,11 +58,17 @@ exists, `/` serves `run.html` instead, so anyone opening the address lands on "p
 ## Invites and the writer list
 
 ```
-DATA_DIR=./datasets node byo-backend/bin/nooscope.mjs invite friend@example.com
-DATA_DIR=./datasets node byo-backend/bin/nooscope.mjs invite friend@example.com --expires 48
-DATA_DIR=./datasets node byo-backend/bin/nooscope.mjs writers
-DATA_DIR=./datasets node byo-backend/bin/nooscope.mjs revoke friend@example.com
+nooscope invite friend@example.com                          # address from NOOSCOPE_PUBLIC_URL
+nooscope invite friend@example.com nooscope.example.org     # or as a second word
+nooscope invite friend@example.com --base https://nooscope.example.org --expires 48
+nooscope writers
+nooscope revoke friend@example.com
 ```
+
+The command reads `DATA_DIR` and `NOOSCOPE_PUBLIC_URL` from `/etc/nooscope.env` when that file
+is readable (`NOOSCOPE_ENV` overrides the path); environment variables win over the file. On
+the server, keep the file group-readable by the service's group and put yourself in that group:
+`chown root:nooscope /etc/nooscope.env`, `chmod 640 /etc/nooscope.env`.
 
 `invite` prints a one-use link (`--expires` sets how many hours it stays usable, default 24).
 Opening it once marks that email a writer and sets an HttpOnly cookie in their browser. The
@@ -72,8 +80,6 @@ To also have the command on `PATH`:
 ```
 npm link            # or: ln -s "$PWD/byo-backend/bin/nooscope.mjs" /usr/local/bin/nooscope
 ```
-
-Run it with the same `DATA_DIR` the service uses (the service can read it from an env file).
 
 ## Collect from the terminal
 
