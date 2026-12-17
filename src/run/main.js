@@ -2,7 +2,8 @@
 //
 //   Collect: the existing browser collectors (HN, Bluesky, YouTube); through the relay, Community
 //            Archive (x.com profile links) and Substack (any other link: tried as a publication);
-//            or posts handed over by the X bookmarklet (?from=x).
+//            from a nooscope server when one is set (it collects and keeps a copy, and the page
+//            asks it first); or posts handed over by the X bookmarklet (?from=x).
 //   Embed:   OpenAI embeddings, called straight from the browser with the user's own key.
 //   Place:   src/pipeline/project.mjs in a Web Worker (PCA or UMAP).
 //   View:    the existing viewer, in an iframe, reading the result from a blob: URL.
@@ -34,6 +35,7 @@ const STORE = {
     youtube: 'noscope:youtube-api-key', // same name the YouTube page already uses
     ca: 'nooscope:ca-api-key',
     relay: 'nooscope:relay-url',
+    server: 'nooscope:server-url',
     // Dev/test only: point embedding at a local stand-in, or accept the X hand-off from another origin.
     openaiEndpoint: 'nooscope:openai-endpoint',
     xOrigins: 'nooscope:x-origins',
@@ -85,21 +87,60 @@ function fail(step, err) {
     console.error(`[run] ${step}:`, err);
 }
 
+const KEY_FIELDS = [
+    ['key-openai', STORE.openai, 'OpenAI'],
+    ['key-youtube', STORE.youtube, 'YouTube'],
+    ['key-ca', STORE.ca, 'Community Archive'],
+    ['relay-url', STORE.relay, 'Relay'],
+    ['server-url', STORE.server, 'Server'],
+];
+
+// True when this page itself came from a Noöscope server. Its address is then fixed and its
+// own keys do the collecting, so neither a Server field nor CA/relay fields are shown.
+let servedByNooscope = false;
+
 function setupKeys() {
-    const fields = [['key-openai', STORE.openai], ['key-youtube', STORE.youtube], ['key-ca', STORE.ca], ['relay-url', STORE.relay]];
-    for (const [id, key] of fields) {
+    for (const [id, key] of KEY_FIELDS) {
         $(id).value = store.get(key);
-        $(id).addEventListener('change', () => { store.set(key, $(id).value.trim()); summarizeKeys(); });
+        $(id).addEventListener('change', () => {
+            store.set(key, $(id).value.trim());
+            if (key === STORE.server) {
+                applyMode();
+                refreshSources();
+            } else {
+                summarizeKeys();
+            }
+        });
     }
     const relayParam = params.get('relay');
     if (relayParam && !store.get(STORE.relay)) { store.set(STORE.relay, relayParam); $('relay-url').value = relayParam; }
+    const serverParam = params.get('server');
+    if (serverParam && !store.get(STORE.server)) { store.set(STORE.server, serverParam); $('server-url').value = serverParam; }
+    applyMode();
+}
+
+// Show only the fields that apply: a server does the Community Archive and Substack collecting
+// (and when the page is served by one, its address isn't something to type).
+function applyMode() {
+    const base = serverBase();
+    for (const id of ['key-ca', 'relay-url']) $(id).closest('label').classList.toggle('hidden', !!base);
+    $('server-url').closest('label').classList.toggle('hidden', servedByNooscope);
+
+    $('keys-intro').textContent = base
+        ? 'This page uses a Noöscope server. The server collects Substack and Community Archive sources and keeps a copy, using its own keys — you don’t need those. Your OpenAI key makes the map, and stays in this browser.'
+        : 'Keys stay in this browser (localStorage). They’re sent only to the service they belong to. Community Archive and Substack can’t be called from a browser, so those requests go through a relay, which keeps nothing. If you have a Noöscope server, put its address under Server instead.';
+    $('mode-note').textContent = servedByNooscope
+        ? 'This page and its stored sources come from this Noöscope server.'
+        : base ? `Using the Noöscope server at ${base}.` : '';
     summarizeKeys();
-    if (!store.get(STORE.openai)) $('keys-panel').open = true;
 }
 
 function summarizeKeys() {
-    const have = [['OpenAI', STORE.openai], ['YouTube', STORE.youtube], ['Community Archive', STORE.ca]]
-        .filter(([, k]) => store.get(k)).map(([n]) => n);
+    const have = [];
+    for (const [id, key, name] of KEY_FIELDS) {
+        if ($(id).closest('label').classList.contains('hidden')) continue;
+        if (store.get(key)) have.push(name);
+    }
     $('keys-summary').textContent = have.length ? `· saved: ${have.join(', ')}` : '· none saved yet';
 }
 
@@ -148,6 +189,7 @@ async function collect(link, log) {
         return { context: createContext({ collector: 'youtube', source: link.url }), messages: commentsToMessages({ video, threads }) };
     }
     if (link.kind === 'communityarchive') {
+        if (serverBase()) return collectFromServer(link, log);
         const apiKey = store.get(STORE.ca);
         const relay = relayBase();
         if (!apiKey) throw new RunError('Community Archive key missing', 'x.com profiles are read from the Community Archive. Add your cak_... key under "Your keys".');
@@ -171,6 +213,7 @@ async function collect(link, log) {
         };
     }
     if (link.kind === 'substack') {
+        if (serverBase()) return collectFromServer(link, log);
         const relay = relayBase();
         if (!relay) throw new RunError('No relay set', 'Substack can’t be called from a browser directly. Set the relay address under "Your keys".');
         let result;
@@ -201,6 +244,132 @@ async function collect(link, log) {
 // The relay address, without a trailing slash. Older versions stored it with /ca on the end.
 function relayBase() {
     return store.get(STORE.relay).replace(/\/+$/, '').replace(/\/ca$/, '');
+}
+
+// The nooscope server address, without a trailing slash.
+function serverBase() {
+    return store.get(STORE.server).replace(/\/+$/, '');
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Ask the server for one source. A stored copy comes straight back. If it isn't stored and this
+// browser is on the writer list (its invite cookie), the server collects it and we wait for the
+// job; anyone else is told it isn't there yet.
+async function collectFromServer(link, log) {
+    const base = serverBase();
+    const path = link.kind === 'substack'
+        ? `/substack/${encodeURIComponent(link.host)}`
+        : `/ca/account/${encodeURIComponent(link.account)}`;
+
+    let response;
+    try {
+        response = await fetch(`${base}${path}`, { credentials: 'include' });
+    } catch (err) {
+        throw new RunError('Couldn’t reach the server', `${base} didn’t answer (${err.message}). Check the server address under "Your keys".`);
+    }
+
+    if (response.status === 202) {
+        const job = await response.json();
+        log(`the server is collecting ${job.title || 'it'}...`);
+        await waitForJob(base, job.jobId, log);
+        const after = await fetch(`${base}${path}`, { credentials: 'include' });
+        if (!after.ok) throw new RunError('The collection finished but the server didn’t return it', `It answered ${after.status}. Try again in a moment.`);
+        return after.json();
+    }
+
+    if (response.ok) { log('already on the server'); return response.json(); }
+
+    if (response.status === 404) {
+        const body = await response.json().catch(() => ({}));
+        const who = link.kind === 'substack' ? link.host : `@${link.account}`;
+        if (body.canCollect === false) {
+            throw new RunError('Nothing here yet', `${who} hasn’t been collected on this server. Ask whoever runs it to add it — collecting needs an invite on their list.`);
+        }
+    }
+
+    const detail = await response.text().catch(() => '');
+    throw new RunError('The server refused that request', `${base} answered ${response.status}. ${detail.slice(0, 300)}`);
+}
+
+async function waitForJob(base, jobId, log) {
+    const started = Date.now();
+    let last = '';
+    for (;;) {
+        await sleep(2000);
+        let job;
+        try {
+            const response = await fetch(`${base}/jobs/${encodeURIComponent(jobId)}`, { credentials: 'include' });
+            if (!response.ok) throw new Error(`status ${response.status}`);
+            job = await response.json();
+        } catch (err) {
+            throw new RunError('Lost track of the server’s collection', `Couldn’t read its status (${err.message}). Check the server, then run it again.`);
+        }
+        if (job.progress && job.progress !== last) { last = job.progress; log(job.progress); }
+        if (job.status === 'done') return job;
+        if (job.status === 'failed') throw new RunError('The server couldn’t collect it', job.error || 'No reason given.');
+        if (Date.now() - started > 2 * 3600_000) throw new RunError('The collection is taking too long', 'It has run for two hours. Check the server’s log.');
+    }
+}
+
+// ---------- Stored sources (the server's list) ----------
+
+async function refreshSources() {
+    const panel = $('sources-panel');
+    const base = serverBase();
+    if (!base) { panel.classList.add('hidden'); return; }
+
+    let list;
+    try {
+        const response = await fetch(`${base}/datasets`, { credentials: 'include' });
+        if (!response.ok) throw new Error(`status ${response.status}`);
+        list = await response.json();
+    } catch {
+        panel.classList.add('hidden');
+        return;
+    }
+
+    const collected = (Array.isArray(list) ? list : []).filter((d) => d.kind === 'substack' || d.kind === 'communityarchive');
+    const container = $('sources-list');
+    container.replaceChildren();
+    panel.classList.toggle('hidden', collected.length === 0);
+    $('sources-summary').textContent = collected.length ? `· ${collected.length} on ${base.replace(/^https?:\/\//, '')}` : '';
+
+    for (const source of collected) {
+        const item = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'w-full text-left rounded-md border border-slate-200 px-3 py-2 hover:border-sky-500';
+        button.textContent = source.title || source.name;
+        const detail = document.createElement('span');
+        detail.className = 'block text-xs text-slate-500';
+        detail.textContent = `${source.messageCount || 0} posts · ${source.kind === 'substack' ? 'word counts' : 'map'}`;
+        button.append(detail);
+        button.addEventListener('click', () => {
+            const analysis = source.kind === 'substack' ? 'words' : 'map';
+            runFrom(async () => {
+                const response = await fetch(`${base}/datasets/${encodeURIComponent(source.name)}`, { credentials: 'include' });
+                if (!response.ok) throw new RunError('Couldn’t load that source', `The server answered ${response.status}.`);
+                return response.json();
+            }, { analysis });
+        });
+        item.append(button);
+        container.append(item);
+    }
+}
+
+// If this page is served by a nooscope server, its address is the page's own address — nobody
+// types it, and whatever was saved before doesn't matter.
+async function detectServer() {
+    try {
+        const body = await (await fetch('/health')).json();
+        if (body?.service === 'nooscope') {
+            servedByNooscope = true;
+            store.set(STORE.server, location.origin);
+            $('server-url').value = location.origin;
+        }
+    } catch { /* not served by a nooscope server */ }
+    applyMode();
 }
 
 // ---------- Embed (Contract 1 → items with vectors) ----------
@@ -292,6 +461,7 @@ async function runFrom(collectStep, { analysis = 'map' } = {}) {
         const exportData = await collectStep((m) => setStep('collect', 'active', m));
         if (!exportData?.messages?.length) throw new RunError('Nothing collected', 'The source returned no posts. Check the link, or try a busier conversation.');
         setStep('collect', 'done', `${exportData.messages.length} posts`);
+        refreshSources();
 
         if (analysis === 'words') {
             step = 'embed';
@@ -386,8 +556,10 @@ function receiveFromX() {
 
 // ---------- Start ----------
 
-window.addEventListener('load', () => {
+window.addEventListener('load', async () => {
     setupKeys();
+    await detectServer();
+    refreshSources();
     $('run-form').addEventListener('submit', (e) => {
         e.preventDefault();
         const raw = $('link-input').value;

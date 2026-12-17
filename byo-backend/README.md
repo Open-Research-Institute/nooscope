@@ -10,7 +10,7 @@ Any server that speaks the interface below works. Two reference implementations:
 | Folder | Runs on | Storage |
 |---|---|---|
 | [`cloudflare-worker/`](cloudflare-worker/) | Cloudflare Workers (free plan) | Workers KV |
-| [`node/`](node/) | anything with Node 18+, one file, no dependencies | files in a folder |
+| [`node/`](node/) | anything with Node 18+, no npm dependencies; the full server (serves the page, collects and stores sources, invites writers) | files in a folder |
 
 A third folder is a different kind of backend: [`relay/`](relay/) stores nothing. It lets the run page (`run.html`) collect from sources whose APIs a browser can't call (Community Archive, Substack), and passes their answers back. See its README.
 
@@ -31,6 +31,8 @@ A third folder is a different kind of backend: [`relay/`](relay/) stores nothing
 There are no accounts or keys yet. **The backend URL is the secret**, like an unlisted video: anyone who has it can read.
 Uploads are **off by default**, so a backend is read-only until its owner turns them on (`ALLOW_UPLOADS=true`).
 With uploads on, anyone who has the URL can save, so share it only with people you trust. Real auth comes in a later PR.
+
+The Node server ([`node/`](node/)) goes further: it also collects and stores sources, and a writer list (`writers.json`, managed with `nooscope invite`) decides who may write or trigger a collection. See its README.
 
 ## Check a backend
 

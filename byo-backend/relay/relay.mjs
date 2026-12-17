@@ -23,11 +23,17 @@
 //   PORT=8788 ALLOW_ORIGIN=https://openresearchinstitute.org node relay.mjs
 //
 // One file, no dependencies, Node 18+.
+//
+// The nooscope server (byo-backend/node) also starts this relay inside its own process, bound to
+// 127.0.0.1 on a random port, so the same guards protect its Substack collection. That is what
+// startRelay() below is for.
 
 import http from 'node:http';
 import https from 'node:https';
 import dns from 'node:dns';
 import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const PORT = Number(process.env.PORT) || 8788;
 const CA_BASE = process.env.CA_BASE || 'https://analytics.community-archive.org/v1';
@@ -44,47 +50,7 @@ const HOST_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{
 // Response headers worth passing back: what the collectors read for retries and error reports.
 const PASS_BACK = ['content-type', 'retry-after', 'x-request-id', 'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset'];
 
-const CORS = {
-    'Access-Control-Allow-Origin': ALLOW_ORIGIN,
-    'Access-Control-Allow-Methods': 'GET, OPTIONS',
-    'Access-Control-Allow-Headers': 'Authorization',
-    'Access-Control-Expose-Headers': PASS_BACK.join(', '),
-    'Access-Control-Max-Age': '86400',
-    'Vary': 'Origin',
-};
-
-function reply(res, status, body) {
-    res.writeHead(status, { ...CORS, 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(body));
-}
-
-// One line per request: time, method, path, status. No query string (it can name accounts), no headers.
-function log(method, path, status) {
-    console.log(`${new Date().toISOString()} ${method} ${path} ${status}`);
-}
-
-// ---------- Community Archive ----------
-
-async function relayCa(req, caPath, search) {
-    if (!CA_ALLOWED.some((re) => re.test(caPath))) return { status: 404, json: { error: { code: 'not_relayed', message: `${caPath} is not relayed.` } } };
-    const auth = req.headers.authorization || '';
-    if (!/^Bearer cak_\S+$/.test(auth)) return { status: 401, json: { error: { code: 'no_key', message: 'Send your Community Archive key as "Authorization: Bearer cak_...".' } } };
-    let upstream;
-    try {
-        upstream = await fetch(CA_BASE + caPath + search, {
-            headers: { Authorization: auth, Accept: 'application/json' },
-            signal: AbortSignal.timeout(TIMEOUT_MS),
-        });
-    } catch (err) {
-        const timedOut = err.name === 'TimeoutError';
-        return { status: 502, json: { error: { code: timedOut ? 'upstream_timeout' : 'upstream_unreachable', message: timedOut ? `Community Archive took over ${TIMEOUT_MS / 1000}s.` : 'Could not reach Community Archive.' } } };
-    }
-    const headers = {};
-    for (const h of PASS_BACK) { const v = upstream.headers.get(h); if (v) headers[h] = v; }
-    return { status: upstream.status, headers, body: Buffer.from(await upstream.arrayBuffer()) };
-}
-
-// ---------- Substack ----------
+// ---------- Guards ----------
 
 // True for addresses the relay must never connect to: this machine, the private network,
 // link-local (cloud metadata lives there), carrier-grade NAT, multicast and reserved space.
@@ -156,36 +122,103 @@ function httpsGetJson(host, pathAndQuery) {
     });
 }
 
-async function relaySubstack(rest, searchParams) {
-    const slash = rest.indexOf('/');
-    const host = (slash === -1 ? rest : rest.slice(0, slash)).toLowerCase();
-    const path = slash === -1 ? '' : rest.slice(slash);
-    if (!HOST_RE.test(host) || net.isIP(host)) return { status: 400, json: { error: { code: 'bad_host', message: 'Give a publication\'s domain name (not an IP address).' } } };
-    if (!SUBSTACK_ALLOWED.some((re) => re.test(path))) return { status: 404, json: { error: { code: 'not_relayed', message: `${path || '/'} is not relayed.` } } };
-    const query = new URLSearchParams();
-    if (path === '/api/v1/archive') for (const [k, v] of searchParams) if (SUBSTACK_QUERY.has(k)) query.set(k, v);
-    const qs = query.toString();
-    return httpsGetJson(host, path + (qs ? `?${qs}` : ''));
+// ---------- The server ----------
+
+/**
+ * Build the relay's HTTP server without starting it.
+ *   caBase      where Community Archive requests go
+ *   allowOrigin the value of Access-Control-Allow-Origin
+ *   quiet       true: don't print one line per request (the nooscope server logs its own)
+ */
+export function createRelay({ caBase = CA_BASE, allowOrigin = ALLOW_ORIGIN, quiet = false } = {}) {
+    const CORS = {
+        'Access-Control-Allow-Origin': allowOrigin,
+        'Access-Control-Allow-Methods': 'GET, OPTIONS',
+        'Access-Control-Allow-Headers': 'Authorization',
+        'Access-Control-Expose-Headers': PASS_BACK.join(', '),
+        'Access-Control-Max-Age': '86400',
+        'Vary': 'Origin',
+    };
+
+    function reply(res, status, body) {
+        res.writeHead(status, { ...CORS, 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(body));
+    }
+
+    // One line per request: time, method, path, status. No query string (it can name accounts), no headers.
+    function log(method, requestPath, status) {
+        if (!quiet) console.log(`${new Date().toISOString()} ${method} ${requestPath} ${status}`);
+    }
+
+    // ---------- Community Archive ----------
+
+    async function relayCa(req, caPath, search) {
+        if (!CA_ALLOWED.some((re) => re.test(caPath))) return { status: 404, json: { error: { code: 'not_relayed', message: `${caPath} is not relayed.` } } };
+        const auth = req.headers.authorization || '';
+        if (!/^Bearer cak_\S+$/.test(auth)) return { status: 401, json: { error: { code: 'no_key', message: 'Send your Community Archive key as "Authorization: Bearer cak_...".' } } };
+        let upstream;
+        try {
+            upstream = await fetch(caBase + caPath + search, {
+                headers: { Authorization: auth, Accept: 'application/json' },
+                signal: AbortSignal.timeout(TIMEOUT_MS),
+            });
+        } catch (err) {
+            const timedOut = err.name === 'TimeoutError';
+            return { status: 502, json: { error: { code: timedOut ? 'upstream_timeout' : 'upstream_unreachable', message: timedOut ? `Community Archive took over ${TIMEOUT_MS / 1000}s.` : 'Could not reach Community Archive.' } } };
+        }
+        const headers = {};
+        for (const h of PASS_BACK) { const v = upstream.headers.get(h); if (v) headers[h] = v; }
+        return { status: upstream.status, headers, body: Buffer.from(await upstream.arrayBuffer()) };
+    }
+
+    // ---------- Substack ----------
+
+    async function relaySubstack(rest, searchParams) {
+        const slash = rest.indexOf('/');
+        const host = (slash === -1 ? rest : rest.slice(0, slash)).toLowerCase();
+        const requestPath = slash === -1 ? '' : rest.slice(slash);
+        if (!HOST_RE.test(host) || net.isIP(host)) return { status: 400, json: { error: { code: 'bad_host', message: 'Give a publication\'s domain name (not an IP address).' } } };
+        if (!SUBSTACK_ALLOWED.some((re) => re.test(requestPath))) return { status: 404, json: { error: { code: 'not_relayed', message: `${requestPath || '/'} is not relayed.` } } };
+        const query = new URLSearchParams();
+        if (requestPath === '/api/v1/archive') for (const [k, v] of searchParams) if (SUBSTACK_QUERY.has(k)) query.set(k, v);
+        const qs = query.toString();
+        return httpsGetJson(host, requestPath + (qs ? `?${qs}` : ''));
+    }
+
+    return http.createServer(async (req, res) => {
+        const { pathname, search, searchParams } = new URL(req.url, 'http://relay');
+        if (req.method === 'OPTIONS') { res.writeHead(204, CORS); res.end(); return log(req.method, pathname, 204); }
+
+        let out;
+        if (req.method !== 'GET') out = { status: 405, json: { error: { code: 'method_not_allowed', message: 'Only GET.' } } };
+        else if (pathname === '/health') out = { status: 200, json: { ok: true } };
+        else if (pathname.startsWith('/ca/')) out = await relayCa(req, pathname.slice('/ca'.length), search);
+        else if (pathname.startsWith('/substack/')) out = await relaySubstack(pathname.slice('/substack/'.length), searchParams);
+        else out = { status: 404, json: { error: { code: 'not_found', message: 'Try GET /ca/me or GET /substack/<host>/api/v1/archive.' } } };
+
+        if (out.json) reply(res, out.status, out.json);
+        else { res.writeHead(out.status, { ...CORS, ...out.headers }); res.end(out.body); }
+        log(req.method, pathname.startsWith('/substack/') ? pathname.split('/').slice(0, 3).join('/') + '/…' : pathname, out.status);
+    });
 }
 
-// ---------- Server ----------
+/** Start the relay and resolve with the port it actually got (0 asks the OS to choose). */
+export function startRelay({ port = PORT, host, ...options } = {}) {
+    const server = createRelay(options);
+    return new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(port, host, () => {
+            resolve({
+                server,
+                port: server.address().port,
+                close: () => new Promise((done) => server.close(done)),
+            });
+        });
+    });
+}
 
-const server = http.createServer(async (req, res) => {
-    const { pathname, search, searchParams } = new URL(req.url, 'http://relay');
-    if (req.method === 'OPTIONS') { res.writeHead(204, CORS); res.end(); return log(req.method, pathname, 204); }
-
-    let out;
-    if (req.method !== 'GET') out = { status: 405, json: { error: { code: 'method_not_allowed', message: 'Only GET.' } } };
-    else if (pathname === '/health') out = { status: 200, json: { ok: true } };
-    else if (pathname.startsWith('/ca/')) out = await relayCa(req, pathname.slice('/ca'.length), search);
-    else if (pathname.startsWith('/substack/')) out = await relaySubstack(pathname.slice('/substack/'.length), searchParams);
-    else out = { status: 404, json: { error: { code: 'not_found', message: 'Try GET /ca/me or GET /substack/<host>/api/v1/archive.' } } };
-
-    if (out.json) reply(res, out.status, out.json);
-    else { res.writeHead(out.status, { ...CORS, ...out.headers }); res.end(out.body); }
-    log(req.method, pathname.startsWith('/substack/') ? pathname.split('/').slice(0, 3).join('/') + '/…' : pathname, out.status);
-});
-
-server.listen(PORT, () => {
-    console.log(`nooscope collector relay on http://localhost:${PORT}  (CA -> ${CA_BASE}; Substack -> https://<host>; allow origin: ${ALLOW_ORIGIN})`);
-});
+// Started directly (`node relay.mjs`) — run it as before.
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    const { port } = await startRelay({ port: PORT });
+    console.log(`nooscope collector relay on http://localhost:${port}  (CA -> ${CA_BASE}; Substack -> https://<host>; allow origin: ${ALLOW_ORIGIN})`);
+}

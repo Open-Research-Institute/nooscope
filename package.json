@@ -2,6 +2,9 @@
   "name": "postscope",
   "version": "1.0.0",
   "type": "module",
+  "bin": {
+    "nooscope": "byo-backend/bin/nooscope.mjs"
+  },
   "scripts": {
     "build:bookmarklets": "node scripts/build-bookmarklet.mjs",
     "predev": "npm run build:bookmarklets",
