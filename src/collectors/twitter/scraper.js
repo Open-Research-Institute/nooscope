@@ -1,17 +1,25 @@
-import { createContext, createMessage } from '../../shared/message-format.js';
+import { createContext } from '../../shared/message-format.js';
+import {
+    isGraphQLUrl,
+    statusIdFromUrl,
+    extractTweetsFromPayload,
+    extractGraphQLPayloadsFromHtml,
+    buildTwitterMessages,
+} from './graphqlToMessages.js';
 
 (async () => {
+    let uninstallGraphQLHook = null;
     try {
         const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
         if (window.location.hostname === 'x.com' && window.location.pathname === '/') {
-            console.log('Postscope: on x.com, waiting for redirect to /home...');
+            console.log('Noöscope: on x.com, waiting for redirect to /home...');
             const startTime = Date.now();
             while (window.location.pathname === '/' && (Date.now() - startTime) < 5000) {
                 await wait(100);
             }
             if (window.location.pathname === '/') {
-                alert('Postscope: Timed out waiting for x.com to redirect. Please try again once you are on your home timeline.');
+                alert('Noöscope: Timed out waiting for x.com to redirect. Please try again once you are on your home timeline.');
                 return;
             }
         }
@@ -25,47 +33,127 @@ import { createContext, createMessage } from '../../shared/message-format.js';
             }
             return null;
         };
-        // Shared by the root-post capture and the scrape loop so both build messages the same way.
-        const extractTweetData = (article) => {
-            const tweetTextElement = article.querySelector('[data-testid="tweetText"]');
-            const authorHandle = article.querySelector('div[data-testid="User-Name"] a[href^="/"]')?.href.split('/').pop();
-            if (!tweetTextElement || !authorHandle) return null;
 
-            const likeButton = article.querySelector('[data-testid="like"]') || article.querySelector('[data-testid="unlike"]');
+        // Passively listen to X's GraphQL responses (both fetch and XHR) while the scraper scrolls.
+        // Never alters or blocks X's requests; always restores the originals in `finally`.
+        const installGraphQLHook = (onPayload) => {
+            const origFetch = window.fetch;
+            const origXhrOpen = XMLHttpRequest.prototype.open;
+            const origXhrSend = XMLHttpRequest.prototype.send;
+
+            window.fetch = function (...args) {
+                const req = args[0];
+                const url = typeof req === 'string' ? req : (req && req.url) || '';
+                const promise = origFetch.apply(this, args);
+                if (isGraphQLUrl(url)) {
+                    promise.then((res) => {
+                        if (!res || !res.ok) return;
+                        res.clone().json().then((json) => onPayload(json, url)).catch(() => {});
+                    }).catch(() => {});
+                }
+                return promise;
+            };
+
+            XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+                this.__nooscopeUrl = typeof url === 'string' ? url : String(url || '');
+                return origXhrOpen.call(this, method, url, ...rest);
+            };
+            XMLHttpRequest.prototype.send = function (...args) {
+                if (isGraphQLUrl(this.__nooscopeUrl)) {
+                    this.addEventListener('load', () => {
+                        if (this.status >= 200 && this.status < 300 && typeof this.responseText === 'string') {
+                            try { onPayload(JSON.parse(this.responseText), this.__nooscopeUrl); } catch {}
+                        }
+                    });
+                }
+                return origXhrSend.apply(this, args);
+            };
+
+            return () => {
+                window.fetch = origFetch;
+                XMLHttpRequest.prototype.open = origXhrOpen;
+                XMLHttpRequest.prototype.send = origXhrSend;
+            };
+        };
+
+        // Find tweet cards in either X's current Relay DOM (`<article>` focal tweet + `div[role="article"]`
+        // replies) or the older `article[data-testid="tweet"]` DOM. Used as a fallback for tweets already
+        // rendered before the bookmarklet was clicked; any tweet seen via GraphQL replaces the DOM copy.
+        const findTweetNodes = (root) => {
+            const legacy = root.querySelectorAll('article[data-testid="tweet"]');
+            if (legacy.length > 0) return Array.from(legacy);
+            return Array.from(root.querySelectorAll('article, [role="article"]'));
+        };
+
+        const extractTweetFromDom = (article) => {
+            // Skip promoted/ad cards in DOM fallback.
+            const spans = Array.from(article.querySelectorAll('span'));
+            if (spans.some((s) => s.innerText.trim() === 'Ad' || s.innerText.trim() === 'Promoted')) return null;
+
+            const statusLinks = Array.from(article.querySelectorAll('a[href*="/status/"]'));
+            const statusLink = statusLinks.find((a) => /\/[^/]+\/status\/\d+$/.test(a.getAttribute('href') || '')) || statusLinks[0];
+            const rawHref = statusLink ? statusLink.getAttribute('href') : '';
+            const id = statusIdFromUrl(rawHref);
+
+            let author = '';
+            const handleMatch = rawHref && rawHref.match(/^\/([^/]+)\/status\/\d+/);
+            if (handleMatch && handleMatch[1] !== 'i') {
+                author = handleMatch[1];
+            } else {
+                const legacyHandle = article.querySelector('div[data-testid="User-Name"] a[href^="/"]')?.getAttribute('href')?.split('/').filter(Boolean)[0];
+                if (legacyHandle) author = legacyHandle;
+            }
+
+            const tweetTextElement = article.querySelector('[data-testid="tweetText"], div[lang]');
+            let text = tweetTextElement ? tweetTextElement.innerText : '';
+            if (!text) {
+                // Relay DOM fallback: take paragraph/text lines excluding the author header & action counts.
+                const lines = (article.innerText || '').split('\n').map((l) => l.trim()).filter(Boolean);
+                const handleIdx = author ? lines.findIndex((l) => l.toLowerCase() === `@${author.toLowerCase()}`) : -1;
+                const bodyLines = handleIdx >= 0 ? lines.slice(handleIdx + 1) : lines;
+                text = bodyLines.join('\n').trim();
+            }
+            if (!author || !text.trim()) return null;
+
+            const likeButton = article.querySelector('[data-testid="like"], [data-testid="unlike"], button[aria-label*="Like"]');
             const likeAriaLabel = likeButton?.getAttribute('aria-label') || '0';
             const likeMatch = likeAriaLabel.match(/(\d[\d,]*)/);
             const likes = likeMatch ? parseInt(likeMatch[1].replace(/,/g, ''), 10) : 0;
+
             const timeElement = article.querySelector('time[datetime]');
             const timestamp = timeElement ? timeElement.getAttribute('datetime') : '';
-
-            const avatarImg = article.querySelector('div[data-testid="Tweet-User-Avatar"] img');
+            const avatarImg = article.querySelector('div[data-testid="Tweet-User-Avatar"] img, img[src*="profile_images"]');
             const profilePic = avatarImg ? avatarImg.src : '';
+            const sourceUrl = id ? `https://x.com/${author}/status/${id}` : (statusLink?.href || '');
+            const stableId = id || `${author}:${text.substring(0, 50)}:${timestamp}`;
 
-            let postUrl = '';
-            if (timeElement) {
-                const postLinkElement = timeElement.closest('a');
-                if (postLinkElement) postUrl = postLinkElement.href;
-            }
-            if (!postUrl) {
-                const statusLinks = Array.from(article.querySelectorAll('a[href*="/status/"]'));
-                const matchingLink = statusLinks.find(l => l.href.includes(`/${authorHandle}/status/`));
-                if (matchingLink) postUrl = matchingLink.href;
-            }
-
-            const text = tweetTextElement.innerText;
-            // id must be stable across separate scrapes of the same post, so a re-scrape dedupes
-            // correctly against an earlier export — postUrl (Twitter's own permalink) is that;
-            // only fall back to a content-based key when no permalink could be found at all.
-            const id = postUrl || (authorHandle + ':' + text.substring(0, 50) + ':' + timestamp);
-
-            return { id, author: authorHandle, text, timestamp, likes, profilePic, postUrl };
+            return {
+                id: stableId,
+                author,
+                text,
+                timestamp,
+                replyToTweetId: null,
+                conversationId: null,
+                quotedTweetId: null,
+                likes,
+                replies: null,
+                retweets: null,
+                quotes: null,
+                bookmarks: null,
+                urls: [],
+                profilePic,
+                sourceUrl,
+                isRetweet: false,
+                source: 'dom',
+            };
         };
+
         const getPageType = (path) => {
             if (path.startsWith('/search')) {
                 const params = new URLSearchParams(window.location.search);
                 return { type: 'search', query: params.get('q') || '', filter: params.get('f') };
             }
-            if (path.includes('/status/')) return { type: 'post' };
+            if (path.includes('/status/')) return { type: 'post', rootId: statusIdFromUrl(path) };
             if (path.endsWith('/home')) return { type: 'home' };
             if (path.startsWith('/explore')) return { type: 'explore' };
             if (path === '/i/bookmarks') return { type: 'bookmarks' };
@@ -87,25 +175,28 @@ import { createContext, createMessage } from '../../shared/message-format.js';
             }
             return { type: 'unknown' };
         };
+
         let path = window.location.pathname;
         if (path.length > 1 && path.endsWith('/')) { path = path.slice(0, -1); }
         const pageInfo = getPageType(path);
 
         if (pageInfo.type === 'list_hub') {
-            alert("Postscope works on individual lists. Please navigate into one of the lists on this page and then click the bookmarklet again.");
+            alert("Noöscope works on individual lists. Please navigate into one of the lists on this page and then click the bookmarklet again.");
             return;
         }
 
         const supportedPages = ['post', 'home', 'explore', 'bookmarks', 'communities', 'list', 'profile', 'profile_communities', 'profile_communities_explore', 'search'];
         if (!supportedPages.includes(pageInfo.type)) {
-            alert('Postscope works on posts, profiles, timelines, searches, lists, and communities. Please navigate to a supported page and try again.');
+            alert('Noöscope works on posts, profiles, timelines, searches, lists, and communities. Please navigate to a supported page and try again.');
             return;
         }
-        const mainContentArea = await waitForElement('main[role="main"]');
+
+        const mainContentArea = await waitForElement('main[role="main"], main');
         if (!mainContentArea) {
             alert("Could not find Twitter/X content on this page. Please wait for the page to load and try again.");
             return;
         }
+
         let userCancelled = false;
         let isPausedForRetry = false;
         let preOpenedWindow = null;
@@ -130,6 +221,7 @@ import { createContext, createMessage } from '../../shared/message-format.js';
                 statusEl.innerHTML = '🦠 Noöscope is collecting posts...';
             }
         };
+
         const createOverlay = () => {
             const overlay = document.createElement('div');
             overlay.id = 'postscope-overlay';
@@ -145,10 +237,16 @@ import { createContext, createMessage } from '../../shared/message-format.js';
             };
             return overlay;
         };
-        const updateStatus = (count) => {
+
+        const updateStatus = (total, graphqlCount) => {
             const countEl = document.getElementById('postscope-count');
-            if (countEl) countEl.textContent = `Found ${count} posts`;
+            if (countEl) {
+                countEl.textContent = graphqlCount > 0
+                    ? `Found ${total} posts (${graphqlCount} via GraphQL)`
+                    : `Found ${total} posts`;
+            }
         };
+
         const escapeHtml = (str) => String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         // No inline <script> here on purpose: a blob: URL inherits its creator's CSP (x.com's,
         // since we build this from inside x.com's page), which blocks inline scripts outright.
@@ -169,11 +267,53 @@ import { createContext, createMessage } from '../../shared/message-format.js';
                 '</body></html>';
         };
 
+        const capturedById = new Map();
+        let graphqlHits = 0;
+        let promotedSkipped = 0;
+        const filterAuthor = (pageInfo.type === 'profile' && pageInfo.subpage !== 'likes') ? pageInfo.handle : null;
+
+        const recordTweet = (rec) => {
+            if (!rec || !rec.id) return;
+            if (filterAuthor && rec.author?.toLowerCase() !== filterAuthor.toLowerCase()) return;
+            const prev = capturedById.get(rec.id);
+            if (!prev) {
+                capturedById.set(rec.id, rec);
+                if (rec.source === 'graphql') graphqlHits++;
+            } else if (prev.source !== 'graphql' && rec.source === 'graphql') {
+                capturedById.set(rec.id, rec);
+                graphqlHits++;
+            }
+            updateStatus(capturedById.size, graphqlHits);
+        };
+
+        const ingestGraphQLPayload = (payload) => {
+            const { tweets, promotedSkipped: ads } = extractTweetsFromPayload(payload);
+            promotedSkipped += ads;
+            for (const tweet of tweets) recordTweet(tweet);
+        };
+
+        // Install the GraphQL listener immediately before any scrolling so every newly fetched
+        // page is captured directly as structured JSON.
+        uninstallGraphQLHook = installGraphQLHook((payload) => ingestGraphQLPayload(payload));
+
+        // Capture the initial GraphQL payloads embedded in X's SSR page HTML (focal tweet + first
+        // batch of replies/timeline items that loaded before the bookmarklet was clicked).
+        const bootstrapInitialGraphQL = async () => {
+            try {
+                const res = await fetch(window.location.href, { credentials: 'include' });
+                if (!res || !res.ok) return;
+                const html = await res.text();
+                for (const payload of extractGraphQLPayloadsFromHtml(html)) {
+                    ingestGraphQLPayload(payload);
+                }
+            } catch {
+                // Non-fatal: live scroll interception and DOM fallback still run.
+            }
+        };
+
         const source = { type: pageInfo.type, name: '', author: '', text: '', subpage: '', query: '', filter: '' };
-        let filterByProfileOwner = false;
-        let rootMessage = null;
         if (pageInfo.type === 'list' || pageInfo.type === 'communities') {
-            const headerEl = await waitForElement('h2[role="heading"] span', mainContentArea);
+            const headerEl = await waitForElement('h2[role="heading"] span', mainContentArea, 3000);
             if (headerEl) {
                 source.name = headerEl.innerText.trim();
             } else if (pageInfo.type === 'list') {
@@ -181,37 +321,26 @@ import { createContext, createMessage } from '../../shared/message-format.js';
                 if (titleMatch && titleMatch[1]) source.name = titleMatch[1].trim();
             }
         } else if (pageInfo.type === 'post') {
-            const mainPostArticle = await waitForElement('article[data-testid="tweet"]', mainContentArea);
-            if (!mainPostArticle) { alert("Could not find the main post. Please wait for it to load and try again."); return; }
-            const rootData = extractTweetData(mainPostArticle);
-            if (!rootData) { alert("Could not read the main post. Please wait for it to load and try again."); return; }
-            source.author = rootData.author;
-            source.text = rootData.text.substring(0, 100) + (rootData.text.length > 100 ? '...' : '');
-            // Included as a message too (matching the Bluesky collector, which includes the thread
-            // root) rather than only capturing it as source metadata.
-            rootMessage = createMessage({
-                id: rootData.id,
-                author: rootData.author,
-                text: rootData.text,
-                timestamp: rootData.timestamp,
-                metadata: {
-                    likes: rootData.likes,
-                    profilePic: rootData.profilePic,
-                    ...(rootData.postUrl ? { sourceUrl: rootData.postUrl } : {}),
-                },
-            });
+            const firstNode = findTweetNodes(mainContentArea)[0] || await waitForElement('article[data-testid="tweet"], [role="article"]', mainContentArea, 5000);
+            const rootData = firstNode ? extractTweetFromDom(firstNode) : null;
+            if (rootData) {
+                source.author = rootData.author;
+                source.text = rootData.text.substring(0, 100) + (rootData.text.length > 100 ? '...' : '');
+                recordTweet(rootData);
+            }
         } else if (pageInfo.type === 'profile') {
             source.author = pageInfo.handle;
             source.subpage = pageInfo.subpage;
-            if (pageInfo.subpage !== 'likes') filterByProfileOwner = true;
         } else if (pageInfo.type === 'profile_communities' || pageInfo.type === 'profile_communities_explore') {
             source.author = pageInfo.handle;
         } else if (pageInfo.type === 'search') {
             source.query = pageInfo.query;
             source.filter = pageInfo.filter;
         }
-        const context = createContext({ collector: 'twitter', source });
+
         const overlay = createOverlay();
+        await bootstrapInitialGraphQL();
+        updateStatus(capturedById.size, graphqlHits);
 
         const visibleSpinners = new Set();
         const intersectionObserver = new IntersectionObserver((entries) => {
@@ -237,13 +366,7 @@ import { createContext, createMessage } from '../../shared/message-format.js';
         let previousTweetCount = -1;
         let stuckCount = 0;
 
-        const foundMessages = new Map();
-        if (rootMessage) {
-            foundMessages.set(rootMessage.id, rootMessage);
-            updateStatus(foundMessages.size);
-        }
-
-        console.log('Postscope: Scrolling to top to begin collection.');
+        console.log('Noöscope: Scrolling to top to begin collection.');
         window.scrollTo(0, 0);
         await wait(500);
 
@@ -252,42 +375,15 @@ import { createContext, createMessage } from '../../shared/message-format.js';
                 await wait(200);
                 continue;
             }
-            const cells = mainContentArea.querySelectorAll('div[data-testid="cellInnerDiv"]');
-            for (const cell of cells) {
-                const article = cell.querySelector('article[data-testid="tweet"]');
-                if (!article) continue;
 
-                const adMarker = Array.from(article.querySelectorAll('span')).find(span => span.innerText.trim() === 'Ad');
-                if (adMarker) { continue; }
-
-                const data = extractTweetData(article);
-                if (!data) continue;
-                if (filterByProfileOwner && data.author !== pageInfo.handle) continue;
-
-                if (!foundMessages.has(data.id)) {
-                    // Every collected reply parents to the root post. X's conversation DOM has no
-                    // "Replying to @x" marker we could find, so there's no reliable way to tell which
-                    // specific reply a reply targets — only who replied to the thread, not to whom.
-                    const parent = pageInfo.type === 'post' ? rootMessage?.id : undefined;
-
-                    foundMessages.set(data.id, createMessage({
-                        id: data.id,
-                        author: data.author,
-                        text: data.text,
-                        timestamp: data.timestamp,
-                        parent,
-                        metadata: {
-                            likes: data.likes,
-                            profilePic: data.profilePic,
-                            ...(data.postUrl ? { sourceUrl: data.postUrl } : {}),
-                        },
-                    }));
-                    updateStatus(foundMessages.size);
-                }
+            // Capture any already-rendered tweets via DOM fallback (keyed by numeric id so
+            // GraphQL responses seamlessly upgrade them with full text, URLs, and true parent id).
+            for (const article of findTweetNodes(mainContentArea)) {
+                const domRec = extractTweetFromDom(article);
+                if (domRec) recordTweet(domRec);
             }
 
-            const retryButtonOnPage = Array.from(document.querySelectorAll('[role="button"]')).find(el => el.innerText.trim() === 'Retry');
-
+            const retryButtonOnPage = Array.from(document.querySelectorAll('[role="button"], button')).find(el => el.innerText.trim() === 'Retry');
             if (retryButtonOnPage) {
                 isPausedForRetry = true;
                 updateOverlay('retry', () => {
@@ -299,13 +395,12 @@ import { createContext, createMessage } from '../../shared/message-format.js';
             }
 
             // One viewport at a time, not straight to scrollHeight: X virtualizes the timeline,
-            // so a big jump (e.g. scrollHeight is already tall because the page was scrolled
-            // before the scraper started) unmounts the cells in between and they're never collected.
+            // so a big jump unmounts cells in between before they're seen.
             window.scrollTo(0, window.scrollY + window.innerHeight);
-            await wait(200);
+            await wait(250);
 
             const currentHeight = document.body.scrollHeight;
-            const currentTweetCount = foundMessages.size;
+            const currentTweetCount = capturedById.size;
             const isLoading = visibleSpinners.size > 0 && window.scrollY > 100;
 
             if (isLoading) {
@@ -324,28 +419,37 @@ import { createContext, createMessage } from '../../shared/message-format.js';
 
         intersectionObserver.disconnect();
         mutationObserver.disconnect();
+        if (uninstallGraphQLHook) { uninstallGraphQLHook(); uninstallGraphQLHook = null; }
 
-        // Derive children from the parent pointers assigned during collection.
-        for (const message of foundMessages.values()) {
-            if (message.parent && foundMessages.has(message.parent)) {
-                const parentMessage = foundMessages.get(message.parent);
-                (parentMessage.children ??= []).push(message.id);
-            }
+        // Backfill post source metadata from the root GraphQL tweet if we got a richer record.
+        const rootId = pageInfo.rootId || null;
+        if (pageInfo.type === 'post' && rootId && capturedById.has(rootId)) {
+            const rootRec = capturedById.get(rootId);
+            source.author = rootRec.author;
+            source.text = rootRec.text.substring(0, 100) + (rootRec.text.length > 100 ? '...' : '');
         }
 
-        if (foundMessages.size > 0) {
+        const context = createContext({ collector: 'twitter', source });
+        const { messages, report } = buildTwitterMessages(capturedById.values(), {
+            pageType: pageInfo.type,
+            rootId,
+            filterAuthor,
+            promotedSkipped,
+        });
+
+        if (messages.length > 0) {
             const status = document.getElementById('postscope-status');
             const hint = document.getElementById('postscope-hint');
             const stopBtn = document.getElementById('postscope-stop-btn');
 
             hint.style.display = 'none';
-            status.textContent = 'Collection done.';
+            status.textContent = `Collection done (${report.fromGraphQL} via GraphQL, ${report.threaded} replies linked).`;
 
-            const exportData = { context, messages: Array.from(foundMessages.values()) };
+            const exportData = { context, messages, report };
 
             const showExport = (targetWin) => {
                 if (!targetWin || targetWin.closed) {
-                    alert('Pop-up blocked! Please allow pop-ups for Postscope.');
+                    alert('Pop-up blocked! Please allow pop-ups for Noöscope.');
                     status.textContent = 'Pop-up blocked.';
                     return;
                 }
@@ -392,6 +496,7 @@ import { createContext, createMessage } from '../../shared/message-format.js';
             alert('No posts were collected. Please try again on a page with tweets.');
         }
     } catch (e) {
+        if (uninstallGraphQLHook) { uninstallGraphQLHook(); uninstallGraphQLHook = null; }
         console.error(e);
         alert('An error occurred: ' + e.message);
     }
