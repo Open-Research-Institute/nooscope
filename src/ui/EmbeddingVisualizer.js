@@ -2,6 +2,7 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { getColorForSource } from '../shared/sourceColors.js';
 import { computeBounds, renderReachOnlyMask } from '../services/densityDiff.js';
+import { buildPopupContent, isSafeHttpUrl } from './safeDom.js';
 
 export class EmbeddingVisualizer {
     constructor({ containerId }) {
@@ -37,8 +38,9 @@ export class EmbeddingVisualizer {
 
                 // Handle clicking on a point to open the post
                 this.map.on('click', 'points-circles', (e) => {
-                    if (e.features?.[0]?.properties?.url) {
-                        window.open(e.features[0].properties.url, '_blank', 'noopener,noreferrer');
+                    const url = e.features?.[0]?.properties?.url;
+                    if (isSafeHttpUrl(url)) {
+                        window.open(url, '_blank', 'noopener,noreferrer');
                     }
                 });
 
@@ -48,7 +50,6 @@ export class EmbeddingVisualizer {
                 // than trusting index 0 as an extra safeguard against a grey point
                 // still winning the hover hit-test.
                 this.map.on('mouseenter', 'points-circles', (e) => {
-                    console.log(e)
                     const feature = e.features.find(f => f.properties.match !== false);
                     if (!feature) return;
                     this.map.getCanvas().style.cursor = 'pointer';
@@ -80,36 +81,6 @@ export class EmbeddingVisualizer {
     _createPopup(coordinates, properties) {
         this._removePopup(); // Remove any existing popup
 
-        let timestampHtml = '';
-        if (properties.timestamp) {
-            try {
-                const date = new Date(properties.timestamp);
-                const formattedDate = date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-                timestampHtml = `<span class="popup-timestamp">${formattedDate}</span>`;
-            } catch (e) { /* ignore invalid date */ }
-        }
-
-        const authorName = properties.author ?? 'Unknown';
-        const avatarHtml = `<div class="popup-avatar-placeholder">${authorName.charAt(0).toUpperCase()}</div>`;
-
-        const popupContent = `
-            <div class="post-popup-content">
-                <div class="popup-header-row">
-                    <div class="popup-avatar-container">
-                        ${avatarHtml}
-                    </div>
-                    <div class="popup-meta">
-                        <strong class="popup-author">@${authorName}</strong>
-                        ${timestampHtml}
-                    </div>
-                </div>
-                <div class="popup-body">${properties.text}</div>
-                <div class="popup-footer">
-                    <span class="popup-likes">❤️ ${properties.likes}</span>
-                </div>
-            </div>
-        `;
-
         this.popup = new maplibregl.Popup({
             closeButton: false,
             closeOnClick: false,
@@ -118,7 +89,7 @@ export class EmbeddingVisualizer {
             offset: 15
         })
             .setLngLat(coordinates)
-            .setHTML(popupContent)
+            .setDOMContent(buildPopupContent(properties))
             .addTo(this.map);
     }
 
