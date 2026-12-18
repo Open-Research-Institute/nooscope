@@ -376,15 +376,68 @@ import { createContext, createMessage } from '../../shared/message-format.js';
                 setTimeout(() => document.getElementById('postscope-overlay')?.remove(), 1500);
             };
 
+            // Hand the posts to Noöscope's run page (run.html) instead of a download page, when the
+            // bookmarklet told us where it lives. Protocol (postMessage, run page's origin only):
+            //   run page → here: 'nooscope:ready' (repeated until answered)
+            //   here → run page: 'nooscope:posts' { data: exportData }
+            //   run page → here: 'nooscope:received', or 'nooscope:rejected' { reason }
+            // Fails loudly on this side: pop-up blocked, or no answer within HANDOFF_TIMEOUT_MS.
+            const runUrl = window.__nooscopeRunUrl;
+            const HANDOFF_TIMEOUT_MS = 20000;
+            const offerDownloadInstead = (why) => {
+                status.textContent = why;
+                stopBtn.textContent = 'Download JSON instead';
+                stopBtn.style.backgroundColor = '#ffffff';
+                stopBtn.style.color = '#333333';
+                stopBtn.onclick = () => showExport(window.open('about:blank', '_blank'));
+            };
+            const handOff = (targetWin) => {
+                if (!targetWin || targetWin.closed) {
+                    alert('Noöscope: pop-ups are blocked for x.com, so the map page could not open. Allow pop-ups for x.com (icon in the address bar), then click "Open Results" again.');
+                    status.textContent = 'Pop-up blocked: allow pop-ups for x.com, then click Open Results.';
+                    stopBtn.textContent = 'Open Results';
+                    stopBtn.onclick = () => handOff(window.open('about:blank', '_blank'));
+                    return;
+                }
+                const runOrigin = new URL(runUrl).origin;
+                let delivered = false;
+                const cleanup = () => { clearTimeout(timer); window.removeEventListener('message', onMessage); };
+                const onMessage = (event) => {
+                    if (event.source !== targetWin || event.origin !== runOrigin) return;
+                    const type = event.data && event.data.type;
+                    if (type === 'nooscope:ready' && !delivered) {
+                        delivered = true;
+                        targetWin.postMessage({ type: 'nooscope:posts', data: exportData }, runOrigin);
+                        status.textContent = 'Sending ' + exportData.messages.length + ' posts to Noöscope...';
+                    } else if (type === 'nooscope:received') {
+                        cleanup();
+                        status.textContent = 'Done! Your map is building in the new tab.';
+                        setTimeout(() => document.getElementById('postscope-overlay')?.remove(), 1500);
+                    } else if (type === 'nooscope:rejected') {
+                        cleanup();
+                        alert('Noöscope: the map page refused the posts: ' + (event.data.reason || 'unknown reason'));
+                        offerDownloadInstead('The map page refused the posts.');
+                    }
+                };
+                const timer = setTimeout(() => {
+                    cleanup();
+                    alert('Noöscope: the map page did not answer within ' + (HANDOFF_TIMEOUT_MS / 1000) + ' seconds. It may have failed to load, or the tab was closed. Your posts are still here: use "Download JSON instead".');
+                    offerDownloadInstead('The map page did not answer.');
+                }, HANDOFF_TIMEOUT_MS);
+                window.addEventListener('message', onMessage);
+                targetWin.location.href = runUrl + (runUrl.includes('?') ? '&' : '?') + 'from=x';
+            };
+            const deliver = runUrl ? handOff : showExport;
+
             // Logic: If user manually clicked, that window is already open. Else ask for click (avoids popup blockers).
             if (preOpenedWindow) {
-                showExport(preOpenedWindow);
+                deliver(preOpenedWindow);
             } else {
                 stopBtn.textContent = 'Open Results';
                 stopBtn.style.backgroundColor = '#0ea5e9';
                 stopBtn.style.color = '#ffffff';
 
-                stopBtn.onclick = () => showExport(window.open('about:blank', '_blank'));
+                stopBtn.onclick = () => deliver(window.open('about:blank', '_blank'));
             }
 
         } else {
