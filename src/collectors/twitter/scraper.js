@@ -3,6 +3,7 @@ import {
     isGraphQLUrl,
     statusIdFromUrl,
     extractTweetsFromPayload,
+    extractGraphQLPayloadsFromHtml,
     buildTwitterMessages,
 } from './graphqlToMessages.js';
 
@@ -75,13 +76,13 @@ import {
             };
         };
 
-        // Find tweet cards in either X's current Relay DOM (`div[role="article"]`) or the older
-        // `article[data-testid="tweet"]` DOM. Used as a fallback for tweets already rendered before
-        // the bookmarklet was clicked; any tweet later seen via GraphQL replaces the DOM copy.
+        // Find tweet cards in either X's current Relay DOM (`<article>` focal tweet + `div[role="article"]`
+        // replies) or the older `article[data-testid="tweet"]` DOM. Used as a fallback for tweets already
+        // rendered before the bookmarklet was clicked; any tweet seen via GraphQL replaces the DOM copy.
         const findTweetNodes = (root) => {
             const legacy = root.querySelectorAll('article[data-testid="tweet"]');
             if (legacy.length > 0) return Array.from(legacy);
-            return Array.from(root.querySelectorAll('[role="article"]'));
+            return Array.from(root.querySelectorAll('article, [role="article"]'));
         };
 
         const extractTweetFromDom = (article) => {
@@ -103,7 +104,7 @@ import {
                 if (legacyHandle) author = legacyHandle;
             }
 
-            const tweetTextElement = article.querySelector('[data-testid="tweetText"]');
+            const tweetTextElement = article.querySelector('[data-testid="tweetText"], div[lang]');
             let text = tweetTextElement ? tweetTextElement.innerText : '';
             if (!text) {
                 // Relay DOM fallback: take paragraph/text lines excluding the author header & action counts.
@@ -285,13 +286,30 @@ import {
             updateStatus(capturedById.size, graphqlHits);
         };
 
-        // Install the GraphQL listener immediately before any scrolling so every newly fetched
-        // page is captured directly as structured JSON.
-        uninstallGraphQLHook = installGraphQLHook((payload) => {
+        const ingestGraphQLPayload = (payload) => {
             const { tweets, promotedSkipped: ads } = extractTweetsFromPayload(payload);
             promotedSkipped += ads;
             for (const tweet of tweets) recordTweet(tweet);
-        });
+        };
+
+        // Install the GraphQL listener immediately before any scrolling so every newly fetched
+        // page is captured directly as structured JSON.
+        uninstallGraphQLHook = installGraphQLHook((payload) => ingestGraphQLPayload(payload));
+
+        // Capture the initial GraphQL payloads embedded in X's SSR page HTML (focal tweet + first
+        // batch of replies/timeline items that loaded before the bookmarklet was clicked).
+        const bootstrapInitialGraphQL = async () => {
+            try {
+                const res = await fetch(window.location.href, { credentials: 'include' });
+                if (!res || !res.ok) return;
+                const html = await res.text();
+                for (const payload of extractGraphQLPayloadsFromHtml(html)) {
+                    ingestGraphQLPayload(payload);
+                }
+            } catch {
+                // Non-fatal: live scroll interception and DOM fallback still run.
+            }
+        };
 
         const source = { type: pageInfo.type, name: '', author: '', text: '', subpage: '', query: '', filter: '' };
         if (pageInfo.type === 'list' || pageInfo.type === 'communities') {
@@ -321,6 +339,7 @@ import {
         }
 
         const overlay = createOverlay();
+        await bootstrapInitialGraphQL();
         updateStatus(capturedById.size, graphqlHits);
 
         const visibleSpinners = new Set();

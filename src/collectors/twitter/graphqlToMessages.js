@@ -63,11 +63,15 @@ function extractUrls(tweet) {
     return out;
 }
 
+function decodeTwitterEntities(text) {
+    return text.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+}
+
 function extractText(tweet) {
     const noteText = tweet.note_tweet?.note_tweet_results?.result?.text;
-    if (typeof noteText === 'string' && noteText.trim()) return noteText;
-    if (typeof tweet.details?.full_text === 'string') return tweet.details.full_text;
-    if (typeof tweet.legacy?.full_text === 'string') return tweet.legacy.full_text;
+    if (typeof noteText === 'string' && noteText.trim()) return decodeTwitterEntities(noteText);
+    if (typeof tweet.details?.full_text === 'string') return decodeTwitterEntities(tweet.details.full_text);
+    if (typeof tweet.legacy?.full_text === 'string') return decodeTwitterEntities(tweet.legacy.full_text);
     return '';
 }
 
@@ -106,7 +110,10 @@ export function parseTweet(raw) {
     const conversationId = tweet.legacy?.conversation_id_str
         || tweet.conversation_id_str
         || null;
-    const quotedTweetId = tweet.quoted_status_result?.rest_id
+    const quotedTweetId = tweet.quoted_tweet_results?.rest_id
+        || tweet.quoted_tweet_results?.result?.rest_id
+        || tweet.quoted_tweet_results?.result?.tweet?.rest_id
+        || tweet.quoted_status_result?.rest_id
         || tweet.quoted_status_result?.result?.rest_id
         || tweet.quoted_status_result?.result?.tweet?.rest_id
         || tweet.legacy?.quoted_status_id_str
@@ -173,27 +180,82 @@ export function extractTweetsFromPayload(payload) {
             return;
         }
 
-        // TimelineTweet item (TweetDetail / Home / Profile / Search / Bookmarks / Lists / Communities)
-        // or single-tweet lookup (TweetResultByRestId).
+        // TimelineTweet item (TweetDetail / Home / Profile / Search / Bookmarks / Lists / Communities).
         if (node.__typename === 'TimelineTweet' && node.tweet_results) {
             const parsed = parseTweet(node.tweet_results);
             if (parsed) tweets.push(parsed);
             return;
         }
-        if (node.tweet_result_by_rest_id || node.tweetResult) {
-            const parsed = parseTweet(node.tweet_result_by_rest_id || node.tweetResult);
+        // Single-tweet lookup fields can appear alongside a full conversation timeline on `data`
+        // (e.g. `tweet_result_by_rest_id` + `threaded_conversation_with_injections_v2`), so parse
+        // them here and keep walking sibling keys.
+        if (node.tweet_result_by_rest_id) {
+            const parsed = parseTweet(node.tweet_result_by_rest_id);
             if (parsed) tweets.push(parsed);
-            return;
+        }
+        if (node.tweetResult) {
+            const parsed = parseTweet(node.tweetResult);
+            if (parsed) tweets.push(parsed);
         }
 
         for (const [key, value] of Object.entries(node)) {
-            if (key === 'quoted_status_result' || key === 'retweeted_status_result' || key === 'reply_to_results') continue;
+            if (
+                key === 'quoted_status_result'
+                || key === 'quoted_tweet_results'
+                || key === 'retweeted_status_result'
+                || key === 'reply_to_results'
+                || key === 'tweet_result_by_rest_id'
+                || key === 'tweetResult'
+            ) continue;
             walk(value);
         }
     }
 
     walk(payload);
     return { tweets, promotedSkipped };
+}
+
+/**
+ * X's SSR pages stream initial GraphQL responses (including the focal tweet and first ~35 replies)
+ * inside inline `<script>` chunks as double-quoted JSON strings (`"{\"data\":...}"`), which React
+ * removes from the DOM after hydration. Re-fetching the current page HTML and extracting those
+ * embedded GraphQL payloads captures the initial thread with full IDs and reply links.
+ */
+export function extractGraphQLPayloadsFromHtml(html) {
+    if (typeof html !== 'string' || !html) return [];
+    const payloads = [];
+    const marker = '"{\\"data\\":';
+    let pos = 0;
+
+    while (true) {
+        const start = html.indexOf(marker, pos);
+        if (start === -1) break;
+
+        let i = start + 1;
+        let escaped = false;
+        while (i < html.length) {
+            const ch = html[i];
+            if (escaped) escaped = false;
+            else if (ch === '\\') escaped = true;
+            else if (ch === '"') break;
+            i++;
+        }
+        if (i >= html.length) break;
+
+        const literal = html.slice(start, i + 1);
+        pos = i + 1;
+        try {
+            const inner = JSON.parse(literal);
+            if (typeof inner === 'string') {
+                const obj = JSON.parse(inner);
+                if (obj && typeof obj === 'object' && obj.data) payloads.push(obj);
+            }
+        } catch {
+            // Skip non-JSON fragments and continue scanning.
+        }
+    }
+
+    return payloads;
 }
 
 /**

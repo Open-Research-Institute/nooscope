@@ -6,6 +6,7 @@ import {
     isGraphQLUrl,
     statusIdFromUrl,
     extractTweetsFromPayload,
+    extractGraphQLPayloadsFromHtml,
     buildTwitterMessages,
 } from '../src/collectors/twitter/graphqlToMessages.js';
 
@@ -260,4 +261,59 @@ test('supports classic legacy.* GraphQL shape and upgrades DOM fallback records 
     assert.equal(reply.parent, '199');
     assert.equal(reply.metadata.likes, 15);
     assert.deepEqual(reply.metadata.urls, ['https://example.org/essay']);
+});
+
+test('walks sibling conversation timeline alongside tweet_result_by_rest_id, decodes entities, and parses SSR HTML', () => {
+    const quoted = {
+        __typename: 'Tweet',
+        rest_id: '555',
+        core: { user_results: { result: { core: { screen_name: 'quoted_person' } } } },
+        details: { created_at_ms: 1797600000000, full_text: 'Quoted text' },
+        counts: { favorite_count: 1 },
+        legacy: {},
+    };
+
+    const ssrPayload = {
+        data: {
+            tweet_result_by_rest_id: {
+                result: {
+                    __typename: 'Tweet',
+                    rest_id: '300',
+                    core: { user_results: { result: { core: { screen_name: 'omar' } } } },
+                    details: { created_at_ms: 1797600000000, full_text: 'Pre &amp; post &lt;change&gt;' },
+                    counts: { favorite_count: 10 },
+                    legacy: { conversation_id_str: '300' },
+                    quoted_tweet_results: { result: quoted },
+                },
+            },
+            threaded_conversation_with_injections_v2: {
+                instructions: [{
+                    __typename: 'TimelineAddEntries',
+                    entries: [
+                        relayTweetEntry({ id: '301', author: 'alice', text: 'First reply', replyToId: '300', conversationId: '300' }),
+                        relayTweetEntry({ id: '302', author: 'omar', text: 'Reply to Alice', replyToId: '301', conversationId: '300' }),
+                    ],
+                }],
+            },
+        },
+    };
+
+    // Embed the payload the same way X's SSR stream wraps it: value:"{\"data\":...}"
+    const fakeHtml = `<html><script>($R=>$R[1]={kind:0,value:${JSON.stringify(JSON.stringify(ssrPayload))}})()</script></html>`;
+    const extractedPayloads = extractGraphQLPayloadsFromHtml(fakeHtml);
+    assert.equal(extractedPayloads.length, 1);
+
+    const { tweets } = extractTweetsFromPayload(extractedPayloads[0]);
+    // 3 tweets (300, 301, 302) — NOT stopped after 300, and quoted tweet 555 is NOT promoted to top-level.
+    assert.equal(tweets.length, 3);
+
+    const { messages, report } = buildTwitterMessages(tweets, { pageType: 'post', rootId: '300' });
+    assert.equal(report.kept, 3);
+    assert.equal(report.threaded, 2);
+
+    const byId = new Map(messages.map((m) => [m.id, m]));
+    assert.equal(byId.get('300').text, 'Pre & post <change>');
+    assert.equal(byId.get('300').metadata.quotedTweetId, '555');
+    assert.equal(byId.get('301').parent, '300');
+    assert.equal(byId.get('302').parent, '301');
 });
