@@ -16,7 +16,7 @@ Files:
 | `byo-backend/bin/nooscope.mjs` | the `nooscope` command: run the server, invite/writers/revoke, collect from the terminal |
 | `node/server.mjs` | the HTTP server: data routes, collection triggers, invites, static page, uploads |
 | `node/collect.mjs` | calls the collectors and saves the export under a name derived from the request |
-| `node/writers.mjs` | `writers.json`: who may write, invite tokens, browser sessions |
+| `node/writers.mjs` | `.private/writers.json`: who may write, invite tokens, browser sessions |
 | `relay/relay.mjs` | used in the same process (bound to 127.0.0.1) so the Substack fetch gets its guards |
 
 ## Variables
@@ -24,7 +24,7 @@ Files:
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | `8787` | port to listen on |
-| `DATA_DIR` | `./datasets` | where files and `writers.json` live (created if missing) |
+| `DATA_DIR` | `./datasets` | where datasets and `.private/writers.json` live (created if missing) |
 | `STATIC_DIR` | `./dist` | the built page to serve at `/` |
 | `HOST` | `127.0.0.1` | address to listen on; `0.0.0.0` to expose directly |
 | `ALLOW_UPLOADS` | off | `true` lets anyone with the URL save datasets (old behaviour) |
@@ -40,9 +40,9 @@ Files:
 |---|---|---|
 | `GET /datasets` | anyone | `[{ name, title, kind, messageCount, savedAt }]` newest first |
 | `GET /datasets/:name` | anyone | the stored file, as saved |
-| `PUT /datasets/:name` | writers (or anyone if `ALLOW_UPLOADS=true`) | save a file, `201` |
-| `GET /substack/<host>` | anyone | the stored collection, or `404 { canCollect }` |
-| `GET /ca/account/<name>`, `GET /ca/last-24h`, `GET /ca/last-7d` | anyone | the stored collection, or `404 { canCollect }` |
+| `PUT /datasets/:name` | writers (or anyone if `ALLOW_UPLOADS=true`) | save a file, `201` (`409` if `<name>` is a collected source) |
+| `GET /substack/<host>` | anyone | the stored collection, or `404 { code: "not_collected" }` |
+| `GET /ca/account/<name>`, `GET /ca/last-24h`, `GET /ca/last-7d` | anyone | the stored collection, or `404 { code: "not_collected" }` |
 | same routes, missing, writer | writer | `202 { jobId }`; the server collects in the background |
 | same routes, stored, `?refresh=1` | writer | `202 { jobId }`; collects again and replaces the copy |
 | `GET /jobs/<id>` | writer | `{ status: "running" \| "done" \| "failed", progress, error }` |
@@ -99,7 +99,9 @@ and `<name>.meta.json` (`{ title, kind, source, messageCount, savedAt }`). Names
 request: `substack-<host>`, `ca-account-<name>`, `ca-last-24h`, `ca-last-7d`. Map files saved
 from the viewer keep their old `{ title, pointCount, savedAt }` meta.
 
-`writers.json` sits in the same folder and is managed by the command above.
+Private server state (`writers.json`) lives in `DATA_DIR/.private/` — outside the public dataset
+root so `/datasets/:name` can never reach it. Existing `DATA_DIR/writers.json` files are moved
+there automatically on startup.
 
 ## Public access
 

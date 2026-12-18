@@ -16,8 +16,8 @@
 //   GET  /invite/<token>    -> marks the invited email a writer, sets a cookie, redirects to /
 //   GET  /health            -> { ok: true, service: "nooscope" }
 //
-// Reading is open. Writing and collecting are for emails on the invite list (writers.json in
-// DATA_DIR); the command line manages that list (`nooscope invite`, see ../bin/nooscope.mjs).
+// Reading is open. Writing and collecting are for emails on the invite list (.private/writers.json
+// in DATA_DIR); the command line manages that list (`nooscope invite`, see ../bin/nooscope.mjs).
 //
 //   node server.mjs                                   # port 8787, ./datasets, uploads off
 //   ALLOW_UPLOADS=true PORT=8787 DATA_DIR=./datasets node server.mjs
@@ -37,7 +37,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { startRelay } from '../relay/relay.mjs';
 import { createCollector, sourceSpec, sourceName, sourceTitle, hasSource, WINDOWS } from './collect.mjs';
-import { acceptInvite, isWriter, sessionCookie } from './writers.mjs';
+import { acceptInvite, isWriter, listWriters, migrateLegacyWriters, sessionCookie } from './writers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -134,10 +134,21 @@ function getDataset(req, res, dataDir, name) {
 
 // Stream the body to a temp file, then rename it into place, so a reader never
 // sees half a file and a failed upload never replaces a good one.
-async function putDataset(req, res, dataDir, name) {
-    if (!ALLOW_UPLOADS && !isWriter(dataDir, req)) {
+async function putDataset(req, res, dataDir, name, { allowUploads = ALLOW_UPLOADS } = {}) {
+    if (!allowUploads && !isWriter(dataDir, req)) {
         return send(req, res, 403, { error: 'This backend is read-only unless you are on its writer list. Ask its owner for an invite link.' });
     }
+
+    // Refuse overwriting a server-collected raw source (Substack / Community Archive) so a map
+    // upload cannot silently replace raw collected messages or wipe their collection metadata.
+    try {
+        const existingMeta = JSON.parse(await fsp.readFile(metaFile(dataDir, name), 'utf8'));
+        if (existingMeta?.kind) {
+            return send(req, res, 409, {
+                error: `"${name}" is a collected source and cannot be overwritten via PUT. Save under another name, or refresh it via its source route.`,
+            });
+        }
+    } catch { /* no existing meta or not JSON: proceed */ }
 
     const length = Number(req.headers['content-length']);
     if (!length) return send(req, res, 411, { error: 'Content-Length is required.' });
@@ -189,7 +200,6 @@ async function getSource(req, res, dataDir, collector, spec, searchParams) {
         return send(req, res, 404, {
             error: `Nothing here yet for ${sourceTitle(spec)}.`,
             code: 'not_collected',
-            canCollect: false,
         });
     }
 
@@ -258,12 +268,15 @@ export async function startServer({
     host = HOST,
     dataDir = DATA_DIR,
     staticDir = STATIC_DIR,
+    allowUploads = ALLOW_UPLOADS,
     caKey = CA_API_KEY,
     maxPosts = MAX_POSTS,
     relayBase = '',
     log = console.log,
 } = {}) {
     await fsp.mkdir(dataDir, { recursive: true });
+    migrateLegacyWriters(dataDir);
+    const writers = listWriters(dataDir);
 
     let relayHandle = null;
     if (!relayBase) {
@@ -298,10 +311,8 @@ export async function startServer({
                 let name = '';
                 try { name = decodeURIComponent(parts[1]); } catch { /* falls through to the name check */ }
                 if (!NAME_RE.test(name)) return send(req, res, 400, { error: 'Dataset names are 1-64 chars of a-z, 0-9, "-" or "_", starting with a letter or digit.' });
-                // writers.json lives in the same folder; never serve or overwrite it as a dataset.
-                if (name === 'writers') return send(req, res, 404, { error: 'No dataset named "writers".' });
                 if (req.method === 'GET') return getDataset(req, res, dataDir, name);
-                if (req.method === 'PUT') return await putDataset(req, res, dataDir, name);
+                if (req.method === 'PUT') return await putDataset(req, res, dataDir, name, { allowUploads });
                 return send(req, res, 405, { error: 'Use GET or PUT on /datasets/:name.' });
             }
 
@@ -354,7 +365,7 @@ export async function startServer({
 
     const actualPort = server.address().port;
     log(`nooscope on http://${host === '0.0.0.0' ? 'localhost' : host}:${actualPort}  data: ${dataDir}  page: ${staticDir}`);
-    log(`  writers: ${isWriterOnDisk(dataDir) ? 'see writers.json' : 'none yet (run: nooscope invite <email>)'}  collecting: ${caKey ? 'Community Archive key set' : 'no Community Archive key'}`);
+    log(`  writers: ${writers.length ? `${writers.length} in .private/writers.json` : 'none yet (run: nooscope invite <email>)'}  collecting: ${caKey ? 'Community Archive key set' : 'no Community Archive key'}`);
 
     return {
         server,
@@ -364,10 +375,6 @@ export async function startServer({
             await relayHandle?.close();
         },
     };
-}
-
-function isWriterOnDisk(dataDir) {
-    try { return JSON.parse(fs.readFileSync(path.join(dataDir, 'writers.json'), 'utf8')).writers?.length > 0; } catch { return false; }
 }
 
 // Started directly (`node server.mjs`) — run it.

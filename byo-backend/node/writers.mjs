@@ -1,6 +1,6 @@
 // Who may write to this server, and the invite links that put them there.
 //
-// One small JSON file in DATA_DIR (`writers.json`):
+// One small JSON file in DATA_DIR/.private/writers.json (outside the public datasets root):
 //
 //   { "writers":  [{ "email": "...", "addedAt": 0 }],
 //     "invites":  [{ "token": "...", "email": "...", "createdAt": 0, "expiresAt": 0, "usedAt": 0 }],
@@ -17,13 +17,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 
+const PRIVATE_DIR = '.private';
 const FILE = 'writers.json';
 const DEFAULT_HOURS = 24;
 export const SESSION_COOKIE = 'nooscope_session';
 const SESSION_MAX_AGE_S = 365 * 24 * 3600;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const fileFor = (dataDir) => path.join(dataDir, FILE);
+const privateDirFor = (dataDir) => path.join(dataDir, PRIVATE_DIR);
+const fileFor = (dataDir) => path.join(privateDirFor(dataDir), FILE);
+const legacyFileFor = (dataDir) => path.join(dataDir, FILE);
 const newToken = () => randomBytes(24).toString('hex');
 
 function normalizeEmail(email) {
@@ -32,16 +35,41 @@ function normalizeEmail(email) {
     return value;
 }
 
-function read(dataDir) {
+function parseStateFile(file) {
+    const raw = fs.readFileSync(file, 'utf8');
+    let state;
     try {
-        const state = JSON.parse(fs.readFileSync(fileFor(dataDir), 'utf8'));
-        return {
-            writers: Array.isArray(state.writers) ? state.writers : [],
-            invites: Array.isArray(state.invites) ? state.invites : [],
-            sessions: Array.isArray(state.sessions) ? state.sessions : [],
-        };
-    } catch {
-        return { writers: [], invites: [], sessions: [] };
+        state = JSON.parse(raw);
+    } catch (err) {
+        throw new Error(`Could not parse ${file}: ${err.message}`);
+    }
+    if (!state || typeof state !== 'object' || Array.isArray(state)) {
+        throw new Error(`Invalid writer state in ${file}: expected a JSON object.`);
+    }
+    return {
+        writers: Array.isArray(state.writers) ? state.writers : [],
+        invites: Array.isArray(state.invites) ? state.invites : [],
+        sessions: Array.isArray(state.sessions) ? state.sessions : [],
+    };
+}
+
+// Only a missing file (ENOENT) means "no writers yet". Parse or permission errors throw loudly
+// instead of silently pretending the list is empty and wiping writers.json on the next write.
+function read(dataDir) {
+    const primary = fileFor(dataDir);
+    try {
+        return parseStateFile(primary);
+    } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+    }
+
+    // One-time fallback for servers that stored writers.json in DATA_DIR directly.
+    const legacy = legacyFileFor(dataDir);
+    try {
+        return parseStateFile(legacy);
+    } catch (err) {
+        if (err.code === 'ENOENT') return { writers: [], invites: [], sessions: [] };
+        throw err;
     }
 }
 
@@ -49,16 +77,38 @@ function read(dataDir) {
 // and a member of the service's group) both write this file, and neither should be able to
 // leave the other reading half of it.
 function write(dataDir, state) {
-    fs.mkdirSync(dataDir, { recursive: true });
+    const dir = privateDirFor(dataDir);
+    const existed = fs.existsSync(dir);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o770 });
+    if (!existed) {
+        try { fs.chmodSync(dir, 0o770); } catch { /* ignore if not owner */ }
+    }
     const file = fileFor(dataDir);
     const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
     fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o660 });
     fs.chmodSync(tmp, 0o660);
     fs.renameSync(tmp, file);
+
+    // If we just migrated from an older DATA_DIR/writers.json, remove the legacy copy now that
+    // the private copy is safely in place.
+    try { fs.unlinkSync(legacyFileFor(dataDir)); } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+    }
 }
 
 export function listWriters(dataDir) {
     return read(dataDir).writers.map((w) => w.email).sort();
+}
+
+/**
+ * If an older server left writers.json directly inside DATA_DIR, move it into
+ * DATA_DIR/.private/writers.json so nothing private sits next to public datasets.
+ */
+export function migrateLegacyWriters(dataDir) {
+    if (fs.existsSync(fileFor(dataDir)) || !fs.existsSync(legacyFileFor(dataDir))) return false;
+    const state = parseStateFile(legacyFileFor(dataDir));
+    write(dataDir, state);
+    return true;
 }
 
 /**

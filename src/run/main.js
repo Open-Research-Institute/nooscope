@@ -283,7 +283,7 @@ async function collectFromServer(link, log) {
     if (response.status === 404) {
         const body = await response.json().catch(() => ({}));
         const who = link.kind === 'substack' ? link.host : `@${link.account}`;
-        if (body.canCollect === false) {
+        if (body.code === 'not_collected') {
             throw new RunError('Nothing here yet', `${who} hasn’t been collected on this server. Ask whoever runs it to add it — collecting needs an invite on their list.`);
         }
     }
