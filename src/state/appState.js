@@ -91,13 +91,14 @@ export class AppState {
         this.sourceSetKey = hashString(JSON.stringify(
             this.sources.map(s => ({ fileName: s.fileName, collector: s.collector, source: s.source }))
         ));
-        this.allItems = (data.points || []).map(p => ({
+        this.allItems = (data.points || []).map((p, i) => ({
             content: p.text,
             author: p.author,
             timestamp: p.timestamp,
             likes: p.likes || 0,
             url: p.url,
             sourceIndex: p.sourceId,
+            originalIndex: i,
         }));
         this.data2D = (data.points || []).map(p => [p.x, p.y]);
         this.sourceLabels = this.allItems.map(item => item.sourceIndex ?? 0);

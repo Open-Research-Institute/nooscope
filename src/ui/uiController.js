@@ -18,8 +18,8 @@ function throttle(func, delay) {
         }
     };
 }
-const truncate = (str, maxLength) => { if (!str || str.length <= maxLength) return str; return str.substring(0, maxLength) + '...'; };
 import { getColorForSource } from '../shared/sourceColors.js';
+import { buildInfoBanner, buildErrorBanner, buildSourceInfo, buildResponseItem } from './safeDom.js';
 
 export class UIController {
     constructor({ onSearchChange, onNameChange, onVisibilityChange, onToggleLabels, onTitleChange, getMapInstance, onPostSelect, onTimeRangeChange, onNegativeSpaceToggle, onReorderSource }) {
@@ -301,9 +301,9 @@ export class UIController {
         });
     }
 
-    showLoading(message) { this.statusArea.innerHTML = `<div class="info-banner">${message}</div>`; }
-    hideLoading(message) { this.statusArea.innerHTML = `<div class="info-banner">${message}</div>`; }
-    showError(message) { this.statusArea.innerHTML = `<div class="error-container"><p>${message}</p></div>`; this.disableControls(); }
+    showLoading(message) { this.statusArea.replaceChildren(buildInfoBanner(message)); }
+    hideLoading(message) { this.statusArea.replaceChildren(buildInfoBanner(message)); }
+    showError(message) { this.statusArea.replaceChildren(buildErrorBanner(message)); this.disableControls(); }
     disableControls() { this.queryInput.disabled = true; }
     enableControls() { this.queryInput.disabled = false; }
     updateToggleLabelsButton = (isVisible) => this.toggleLabelsButton.textContent = isVisible ? 'Hide Text' : 'Show Text';
@@ -325,12 +325,8 @@ export class UIController {
     setSourceInfo(sources, postCount) {
         if (!postCount) { this.sourceInfoEl.style.display = 'none'; return; }
 
-        const labels = (sources || []).map(s => s.label).filter(Boolean);
-        const html = labels.length === 1
-            ? `<p>Visualizing <b>${postCount}</b> posts from <b>${truncate(labels[0], 60)}</b>.</p>`
-            : `<p>Visualizing <b>${postCount}</b> posts from <b>${labels.length}</b> sources: <b>${labels.map(l => truncate(l, 40)).join(', ')}</b></p>`;
-
-        this.sourceInfoEl.innerHTML = html; this.sourceInfoEl.style.display = 'block';
+        this.sourceInfoEl.replaceChildren(buildSourceInfo(sources, postCount));
+        this.sourceInfoEl.style.display = 'block';
     }
     render(appState, visualizer, shouldFitBounds = false) {
         const { items, coords, labels } = appState.getFilteredData();
@@ -363,7 +359,7 @@ export class UIController {
         const clusters = {};
         items.forEach((item, i) => {
             const label = labels[i]; if (!clusters[label]) clusters[label] = [];
-            clusters[label].push({ ...item, globalIndex: i });
+            clusters[label].push({ ...item, globalIndex: item.originalIndex ?? i });
         });
         const sourceCount = appState.getSourceCount();
         const eyeIcon = `<span class="material-symbols-outlined">visibility</span>`;
@@ -442,27 +438,7 @@ export class UIController {
         const detailView = document.createElement('div'); detailView.className = 'cluster-detail-view';
         const clusterItems = allClusters[label] || []; clusterItems.sort((a, b) => (b.likes || 0) - (a.likes || 0));
         clusterItems.forEach(item => {
-            const itemDiv = document.createElement('div'); itemDiv.className = 'response-item'; itemDiv.dataset.originalIndex = item.globalIndex;
-
-            let timestampHtml = '';
-            if (item.timestamp) { try { const date = new Date(item.timestamp); const formattedDate = date.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); timestampHtml = `<span class="text-slate-500 text-xs ml-2">• ${formattedDate}</span>`; } catch (e) { console.warn("Could not parse timestamp:", item.timestamp, e); } }
-
-            const avatarHtml = `<div class="response-avatar-placeholder">${item.author.charAt(0).toUpperCase()}</div>`;
-
-            itemDiv.innerHTML = `
-                <div class="response-item-inner">
-                    <div class="response-avatar-container">
-                        ${avatarHtml}
-                    </div>
-                    <div class="response-content">
-                        <div class="response-header">
-                            <b>@${item.author}</b> <span class="text-slate-500 text-xs">(❤️ ${item.likes})</span>${timestampHtml}
-                        </div>
-                        <div class="mt-1">${item.content}</div>
-                    </div>
-                </div>`;
-
-            detailView.appendChild(itemDiv);
+            detailView.appendChild(buildResponseItem(item));
         });
         this.responseListContainer.appendChild(detailView);
         if (shouldResetScroll) this.responseListContainer.scrollTop = 0;
