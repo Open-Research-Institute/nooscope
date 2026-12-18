@@ -68,20 +68,23 @@ export async function collect({ publication, via, maxPosts = Infinity, onLog, on
     // decides what to do with an incomplete batch.
     let stoppedEarly = null;
     // The batch as it stands. While the run is going, report.complete is false and stoppedEarly
-    // says so, so a file saved from a snapshot can never pass for a finished run.
+    // says so, so a file saved from a snapshot can never pass for a finished run. Copy messages
+    // and skipped so later iterations cannot mutate an earlier checkpoint out of sync with its counts.
     const snapshot = (reason) => {
+        const messagesCopy = [...messages];
+        const skippedCopy = [...skipped];
         const report = {
             startedAt,
             finishedAt: new Date().toISOString(),
             requests: client.requestCount,
             listed,
-            kept: messages.length,
-            skipped,
+            kept: messagesCopy.length,
+            skipped: skippedCopy,
             complete: !reason,
             ...(reason ? { stoppedEarly: reason } : {}),
         };
         const source = { publication: host, url: `https://${host}` };
-        return { context: createContext({ collector: 'substack', source }), messages, report };
+        return { context: createContext({ collector: 'substack', source }), messages: messagesCopy, report };
     };
     const RUNNING = 'still running: this is a checkpoint, not a finished run';
     try {

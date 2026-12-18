@@ -48,7 +48,7 @@ async function embedTexts(texts, { apiKey, cacheFile, onProgress }) {
 
     texts.forEach((text, i) => {
         const cached = cache[text];
-        if (cached) {
+        if (cached && cached.model === MODEL_NAME) {
             results[i] = decodeEmbedding(cached.embedding);
         } else {
             uncachedIndices.push(i);
