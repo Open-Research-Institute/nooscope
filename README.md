@@ -61,3 +61,7 @@ To recreate a computed output from the same sources:
 ```
 node scripts/pipeline.mjs data/benn-jordan
 ```
+
+## References
+
+- [FreshRSS](https://github.com/freshrss/freshrss) maintains similar web scraping pipelines that convert web content into standardized RSS. 
