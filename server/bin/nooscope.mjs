@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import { loadEnv } from '../lib/env.mjs';
-import { rebuildIndex, syncFromRemote, writeSnapshot } from '../lib/store.mjs';
+import { readStoreFile, rebuildIndex, syncFromRemote, writeDerived, writeSnapshot } from '../lib/store.mjs';
 import { startStoreServer } from '../lib/http.mjs';
 import { collectUrl } from '../collectors/index.mjs';
+import { DEFAULT_EMBED_MODEL, embedItems } from '../derive/embed.mjs';
+import { dedupeItems } from '../derive/dedup.mjs';
+import { projectItems } from '../derive/project.mjs';
+import { lexiconItems } from '../derive/lexicon.mjs';
 
 const USAGE = `nooscope — reference store, collector, and derive CLI
 
@@ -90,6 +94,78 @@ async function main() {
         const written = await writeSnapshot(storeDir, key, snapshot);
         console.log(`saved ${written.path} (${snapshot.messages.length} messages, ${written.bytes} bytes)`);
         return;
+    }
+
+    if (cmd === 'derive') {
+        const [step, ...snapshotPaths] = positional;
+        if (!step || snapshotPaths.length === 0) {
+            console.error('Usage: nooscope derive <map|lexicon> <sources/...json...> [--store ./store] [--method pca|umap|tsne] [--dedup]');
+            process.exit(1);
+        }
+
+        const loaded = await Promise.all(snapshotPaths.map(async (p) => {
+            const rel = path.isAbsolute(p) ? path.relative(storeDir, p).split(path.sep).join('/') : p.replace(/^\/+/, '');
+            const file = await readStoreFile(storeDir, rel);
+            return {
+                relPath: file.path,
+                sha256: file.sha256,
+                fileName: path.basename(file.path),
+                context: file.data.context,
+                messages: file.data.messages,
+            };
+        }));
+
+        const inputs = loaded.map((f) => ({ path: f.relPath, sha256: f.sha256 }));
+
+        if (step === 'lexicon') {
+            const rarefactionTarget = flags.rarefaction ? Number(flags.rarefaction) : 500;
+            const ngramLimit = flags.limit ? Number(flags.limit) : 100;
+            const data = lexiconItems(loaded, { rarefactionTarget, ngramLimit });
+            const written = await writeDerived(storeDir, {
+                step: 'lexicon',
+                inputs,
+                params: { rarefactionTarget, ngramLimit },
+                data,
+            });
+            console.log(`saved ${written.path} (${data.sources.length} sources, ${written.bytes} bytes)`);
+            return;
+        }
+
+        if (step === 'map') {
+            const apiKey = process.env.OPENAI_API_KEY;
+            if (!apiKey) {
+                console.error('Error: OPENAI_API_KEY is required for derive map.');
+                process.exit(1);
+            }
+            const method = flags.method || 'pca';
+            const model = flags.model || DEFAULT_EMBED_MODEL;
+            const cacheDir = flags.cache || process.env.NOOSCOPE_CACHE_DIR || path.join(storeDir, '.cache');
+            let embedded = await embedItems(loaded, {
+                apiKey,
+                model,
+                cacheDir,
+                onLog: (m) => console.log(`[embed] ${m}`),
+            });
+            if (flags.dedup) {
+                const epsilon = typeof flags.dedup === 'string' ? Number(flags.dedup) : 0.02;
+                embedded = await dedupeItems(embedded, { epsilon, onLog: (m) => console.log(`[dedup] ${m}`) });
+            }
+            const data = await projectItems(embedded, {
+                method,
+                onLog: (m) => console.log(`[project] ${m}`),
+            });
+            const written = await writeDerived(storeDir, {
+                step: 'map',
+                inputs,
+                params: { method, model, ...(flags.dedup ? { dedup: flags.dedup } : {}) },
+                data,
+            });
+            console.log(`saved ${written.path} (${data.points.length} points, ${written.bytes} bytes)`);
+            return;
+        }
+
+        console.error(`Unknown derive step "${step}". Available: map, lexicon`);
+        process.exit(1);
     }
 
     console.error(`Unknown or not-yet-wired command "${cmd}".\n\n${USAGE}`);
