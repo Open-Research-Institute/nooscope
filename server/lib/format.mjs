@@ -2,6 +2,19 @@
 
 export const SPEC_VERSION = '0.2';
 
+export function createMessage({ id, author, text, timestamp, parent, children, metadata } = {}) {
+    const msg = {
+        id: String(id),
+        author: author ?? '',
+        text: text ?? '',
+        timestamp: timestamp ?? null,
+    };
+    if (parent !== undefined && parent !== null) msg.parent = String(parent);
+    if (Array.isArray(children) && children.length > 0) msg.children = children.map(String);
+    if (metadata && Object.keys(metadata).length > 0) msg.metadata = metadata;
+    return msg;
+}
+
 export function buildSnapshot(context, messages) {
     if (!context || typeof context !== 'object') {
         throw new Error('Snapshot context must be an object.');
