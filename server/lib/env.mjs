@@ -1,11 +1,20 @@
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-// Loads KEY=VALUE pairs from .env or /etc/nooscope.env without overriding
-// variables already set in the environment.
-export function loadEnv(paths = ['.env', '/etc/nooscope.env']) {
+const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// Loads KEY=VALUE pairs from ./.env, <server>/.env, or /etc/nooscope.env
+// without overriding variables already set in the environment.
+export function loadEnv(paths = ['.env', path.join(serverRoot, '.env'), '/etc/nooscope.env']) {
+    const seen = new Set();
     for (const file of paths) {
-        if (!file || !fs.existsSync(file)) continue;
-        const text = fs.readFileSync(file, 'utf8');
+        if (!file) continue;
+        const resolved = path.resolve(file);
+        if (seen.has(resolved) || !fs.existsSync(resolved)) continue;
+        seen.add(resolved);
+
+        const text = fs.readFileSync(resolved, 'utf8');
         for (const rawLine of text.split(/\r?\n/)) {
             const line = rawLine.trim();
             if (!line || line.startsWith('#')) continue;

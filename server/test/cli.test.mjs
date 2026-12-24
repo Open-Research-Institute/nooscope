@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildSnapshot } from '../lib/format.mjs';
+import { writeSnapshot } from '../lib/store.mjs';
+
+const execFileAsync = promisify(execFile);
+const here = path.dirname(fileURLToPath(import.meta.url));
+const cliPath = path.resolve(here, '../bin/nooscope.mjs');
+
+async function runCli(args) {
+    return execFileAsync(process.execPath, [cliPath, ...args]);
+}
+
+test('CLI --help and per-command help print cleanly', async () => {
+    const root = await runCli(['--help']);
+    assert.match(root.stdout, /Usage:\s+nooscope <command>/);
+    const collect = await runCli(['collect', '--help']);
+    assert.match(collect.stdout, /nooscope collect <url>/);
+    const derive = await runCli(['help', 'derive']);
+    assert.match(derive.stdout, /nooscope derive <map\|lexicon>/);
+});
+
+test('CLI derive lexicon accepts shorthand source key and ls lists store', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'nooscope-cli-test-'));
+    try {
+        const snap = buildSnapshot(
+            { collector: 'hackernews', source: 'https://news.ycombinator.com/item?id=42', collectedAt: '2026-12-24T10:00:00Z' },
+            [{ id: '42', author: 'alice', text: 'protocol design and open tools', timestamp: '2026-12-24T09:00:00Z' }],
+        );
+        await writeSnapshot(dir, 'hn-42', snap);
+
+        const derived = await runCli(['derive', 'lexicon', 'hn-42', '-s', dir]);
+        assert.match(derived.stdout, /saved derived\/lexicon\/[a-f0-9]+\.json/);
+
+        const listed = await runCli(['ls', '-s', dir]);
+        assert.match(listed.stdout, /Snapshots \(1\)/);
+        assert.match(listed.stdout, /hn-42/);
+        assert.match(listed.stdout, /Derived \(1\)/);
+    } finally {
+        await fsp.rm(dir, { recursive: true, force: true });
+    }
+});

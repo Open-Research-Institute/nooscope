@@ -23,7 +23,10 @@ There is no database and no user login system. Whoever controls the machine writ
 git clone https://github.com/Open-Research-Institute/nooscope.git
 cd nooscope/server
 npm install
+npm link
 ```
+
+`npm link` installs the `nooscope` command globally on your machine so you can run it from any folder. Check `nooscope --help` anytime.
 
 Create `server/.env` with any keys you want to use (optional):
 
@@ -38,16 +41,19 @@ Collect a thread, build a view, and serve the store:
 
 ```bash
 # 1. Collect a Hacker News thread (no API key needed)
-node bin/nooscope.mjs collect https://news.ycombinator.com/item?id=41234567
+nooscope collect https://news.ycombinator.com/item?id=41234567
 
-# 2. Build word counts from that snapshot (no API key needed)
-node bin/nooscope.mjs derive lexicon sources/hn-41234567/<timestamp>.json
+# 2. Build word counts from that thread's latest snapshot (no API key needed)
+nooscope derive lexicon hn-41234567
 
 # 3. Optional: build a 2D map (requires OPENAI_API_KEY)
-node bin/nooscope.mjs derive map sources/hn-41234567/<timestamp>.json --method umap
+nooscope derive map hn-41234567 -m umap
 
-# 4. Serve the store read-only on localhost:8787
-node bin/nooscope.mjs serve --port 8787
+# 4. See what is in your store
+nooscope ls
+
+# 5. Serve the store read-only on localhost:8787
+nooscope serve -p 8787
 ```
 
 Check that it is live:
@@ -64,11 +70,12 @@ You should see `200 OK`, `Access-Control-Allow-Origin: *`, and your snapshots an
 
 Keep the server bound to `127.0.0.1:8787` and let a reverse proxy (Caddy or Nginx) handle HTTPS.
 
-### Place code, data, and secrets
+### Place code, data, CLI symlink, and secrets
 
 ```bash
 sudo mkdir -p /var/lib/nooscope
 sudo chown "$USER:$USER" /var/lib/nooscope
+sudo ln -sf /srv/nooscope/server/bin/nooscope.mjs /usr/local/bin/nooscope
 ```
 
 Put your environment variables in `/etc/nooscope.env` and lock down its permissions:
@@ -87,7 +94,7 @@ sudo chmod 600 /etc/nooscope.env
 
 ### Add a `systemd` service
 
-Create `/etc/systemd/system/nooscope.service` (replace `<your-user>` and `/srv/nooscope` with your actual paths):
+Create `/etc/systemd/system/nooscope.service` (replace `<your-user>` with your Linux user):
 
 ```ini
 [Unit]
@@ -97,9 +104,8 @@ After=network.target
 [Service]
 Type=simple
 User=<your-user>
-WorkingDirectory=/srv/nooscope/server
 EnvironmentFile=/etc/nooscope.env
-ExecStart=/usr/bin/node /srv/nooscope/server/bin/nooscope.mjs serve
+ExecStart=/usr/local/bin/nooscope serve
 Restart=on-failure
 RestartSec=3
 
@@ -133,12 +139,11 @@ curl -i https://store.example.org/index.json
 
 ### Adding new threads to your server
 
-SSH in and run the CLI directly against `/var/lib/nooscope` (it reads `/etc/nooscope.env` automatically):
+SSH in and run `nooscope` from anywhere (it reads `/etc/nooscope.env` automatically):
 
 ```bash
-cd /srv/nooscope/server
-node bin/nooscope.mjs collect https://example.substack.com
-node bin/nooscope.mjs derive map sources/substack-example.substack.com/<timestamp>.json --method umap
+nooscope collect https://example.substack.com
+nooscope derive map substack-example.substack.com -m umap
 ```
 
 No server restart is needed — `index.json` updates atomically after every command.
@@ -150,7 +155,7 @@ No server restart is needed — `index.json` updates atomically after every comm
 ### Pull from someone else's store
 
 ```bash
-node bin/nooscope.mjs sync https://store.example.org
+nooscope sync https://store.example.org
 ```
 
 `sync` compares `index.json`, downloads only files you do not already have, verifies every file's SHA-256 hash, and rebuilds your local `index.json`. Existing files are never overwritten.
@@ -163,6 +168,7 @@ Because a store is plain static files, you can upload the contents of your `stor
 
 ## Troubleshooting
 
-- **Dropped files in manually?** Run `node bin/nooscope.mjs index` to regenerate `index.json`.
+- **Need flag options?** Run `nooscope --help` or `nooscope <command> --help` (e.g. `nooscope derive --help`).
+- **Dropped files in manually?** Run `nooscope index` to regenerate `index.json`.
 - **Client says it cannot load the store?** Check `curl -i https://your-store/index.json` and confirm both `200 OK` and `Access-Control-Allow-Origin: *` are present.
 - **Want to verify your installation?** Run `npm test` inside `server/`.

@@ -20,10 +20,11 @@ client/   static pages: run page, map viewer, lexicon viewer, browser collectors
 # Server CLI & read-only store
 cd server
 npm install
+npm link
 npm test
-node bin/nooscope.mjs collect https://news.ycombinator.com/item?id=41234567
-node bin/nooscope.mjs derive lexicon sources/hn-41234567/<timestamp>.json
-node bin/nooscope.mjs serve --port 8787
+nooscope collect https://news.ycombinator.com/item?id=41234567
+nooscope derive lexicon hn-41234567
+nooscope serve -p 8787
 
 # Static client
 cd ../client
