@@ -72,8 +72,8 @@ export class EmbeddingVisualizer {
         this.map.addLayer({
             'id': 'background',
             'type': 'background',
-            'paint': { 'background-color': '#f1f5f9' } // slate-100
-        }, this.map.getStyle().layers[0]?.id); // Add it at the bottom
+            'paint': { 'background-opacity': 0 }
+        }, this.map.getStyle().layers[0]?.id);
     }
 
     getMapInstance = () => this.map;

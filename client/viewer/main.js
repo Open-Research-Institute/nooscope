@@ -1,117 +1,128 @@
+import { initThemeToggle } from '../shared/theme.js';
 import { AppState } from './appState.js';
-import { EmbeddingVisualizer } from './EmbeddingVisualizer.js';
 import { UIController } from './uiController.js';
+import { EmbeddingVisualizer } from './EmbeddingVisualizer.js';
 
-function deriveTitle(sources) {
-    if (!sources || sources.length === 0) return 'Untitled Visualization';
-    if (sources.length === 1) return sources[0].label;
-    return `${sources.length} sources: ${sources.map((s) => s.label).join(', ')}`;
-}
+initThemeToggle();
 
-class App {
-    constructor() {
-        this.state = new AppState();
-        this.visualizer = new EmbeddingVisualizer({ containerId: 'visualization-container' });
-        this.ui = new UIController(this.state, {
-            onLoadFile: this.handleLoadFile.bind(this),
-            onToggleLabels: this.handleToggleLabels.bind(this),
-            onSearchChange: this.handleSearchChange.bind(this),
-            onSearchCaseSensitiveChange: this.handleSearchCaseSensitiveChange.bind(this),
-            onTimeRangeChange: this.handleTimeRangeChange.bind(this),
-            onSourceVisibilityChange: this.handleSourceVisibilityChange.bind(this),
-            onSourceNameChange: this.handleSourceNameChange.bind(this),
-            onSourceNegativeSpaceToggle: this.handleSourceNegativeSpaceToggle.bind(this),
+document.addEventListener('DOMContentLoaded', () => {
+    const appState = new AppState();
+    const visualizer = new EmbeddingVisualizer({ containerId: 'visualization-container' });
+
+    const emptyState = document.getElementById('empty-state');
+    const loadFileInput = document.getElementById('load-file-input');
+    const visualizationContainer = document.getElementById('visualization-container');
+
+    const ui = new UIController({
+        onSearchChange: (query, caseSensitive) => {
+            appState.setSearchQuery(query, caseSensitive);
+            ui.render(appState, visualizer, false);
+        },
+        onTitleChange: (newName) => {
+            appState.setVisualizationName(newName);
+            ui.setVisualizationTitle(newName);
+        },
+        onNameChange: (label, newName) => {
+            appState.setSourceName(label, newName);
+            ui.render(appState, visualizer, false);
+        },
+        onVisibilityChange: (label, isVisible) => {
+            appState.setSourceVisibility(label, isVisible);
+            ui.render(appState, visualizer, false);
+        },
+        onToggleLabels: () => {
+            const newVisibility = visualizer.togglePointLabels();
+            appState.setArePointLabelsVisible(newVisibility);
+            ui.updateToggleLabelsButton(newVisibility);
+        },
+        onPostSelect: (index) => {
+            if (index === null) {
+                visualizer.highlightPoint(null);
+                return;
+            }
+            const coords = appState.getData2D()[index];
+            if (coords) visualizer.highlightPoint(coords);
+        },
+        onTimeRangeChange: (start, end) => {
+            appState.setTimeRange(start, end);
+            ui.render(appState, visualizer, false);
+        },
+        onNegativeSpaceToggle: () => ui.render(appState, visualizer, false),
+        onReorderSource: (label, direction) => {
+            appState.moveSourceInOrder(label, direction);
+            ui.render(appState, visualizer, false);
+        },
+        getMapInstance: () => visualizer.getMapInstance(),
+    });
+
+    function deriveTitle(sources) {
+        if (!sources || sources.length === 0) return 'Untitled map';
+        if (sources.length === 1) return sources[0].label;
+        return `${sources.length} sources: ${sources.map((s) => s.label).join(', ')}`;
+    }
+
+    function loadVisualization(data) {
+        if (!data || !Array.isArray(data.points) || !Array.isArray(data.sources)) {
+            ui.showError('That file does not look like a map file.');
+            return false;
+        }
+
+        appState.loadFromPipelineOutput(data);
+
+        const title = deriveTitle(appState.getSources());
+        appState.setVisualizationName(title);
+        ui.setVisualizationTitle(title);
+        ui.setSourceInfo(appState.getSources(), appState.getAllItems().length);
+        ui.initializeTimeline(appState);
+        ui.render(appState, visualizer, true);
+        ui.updateToggleLabelsButton(appState.getArePointLabelsVisible());
+
+        const sourceCount = appState.getSourceCount();
+        ui.hideLoading(`Loaded ${appState.getAllItems().length} posts from ${sourceCount} source${sourceCount === 1 ? '' : 's'}.`);
+        ui.enableControls();
+
+        emptyState.classList.add('hidden');
+        return true;
+    }
+
+    async function loadFromFile(file) {
+        try {
+            loadVisualization(JSON.parse(await file.text()));
+        } catch (err) {
+            ui.showError(`Could not read "${file.name}": ${err.message}`);
+        }
+    }
+
+    async function loadFromUrl(url) {
+        ui.showLoading('Loading map...');
+        try {
+            const response = await fetch(url);
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            loadVisualization(await response.json());
+        } catch (err) {
+            ui.showError(`Could not load map: ${err.message}`);
+        }
+    }
+
+    loadFileInput.addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (file) loadFromFile(file);
+        e.target.value = null;
+    });
+
+    ['dragenter', 'dragover'].forEach((eventName) => {
+        visualizationContainer.addEventListener(eventName, (e) => {
+            if (e.dataTransfer.types.includes('Files')) e.preventDefault();
         });
-        this.ui.init();
+    });
+    visualizationContainer.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const file = e.dataTransfer.files[0];
+        if (file) loadFromFile(file);
+    });
 
-        const params = new URLSearchParams(window.location.search);
-        const dataUrl = params.get('data');
-        if (dataUrl) this.loadFromUrl(dataUrl);
-    }
+    ui.disableControls();
 
-    loadData(data, fallbackTitle) {
-        const title = deriveTitle(data.sources) || fallbackTitle || 'Untitled Visualization';
-        this.state.loadFromPipelineOutput(data, title);
-        this.ui.hideEmptyState();
-        this.ui.updateVisualizationTitle(this.state.visualizationName);
-        this.ui.showSourceInfo(this.state.sources);
-        this.ui.renderSourceManager(this.state.sources, this.state.hiddenSources, this.state.negativeSpaceSource);
-        this.ui.setupTimeline(this.state.minTime, this.state.maxTime, this.state.allItems);
-        this.visualizer.updateData(this.state.allItems, this.state.data2D);
-        this.visualizer.updateTheme(this.state.arePointLabelsVisible);
-        this.applyFiltersAndRender();
-    }
-
-    async loadFromUrl(url) {
-        this.ui.showStatus(`Loading ${url}...`);
-        try {
-            const res = await fetch(url);
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const data = await res.json();
-            this.loadData(data, url.split('/').pop());
-            this.ui.clearStatus();
-        } catch (err) {
-            this.ui.showError(`Could not load "${url}": ${err.message}`);
-        }
-    }
-
-    async handleLoadFile(file) {
-        try {
-            const data = JSON.parse(await file.text());
-            this.loadData(data, file.name);
-            this.ui.clearStatus();
-        } catch (err) {
-            this.ui.showError(`Could not read "${file.name}": ${err.message}`);
-        }
-    }
-
-    handleToggleLabels() {
-        this.state.arePointLabelsVisible = !this.state.arePointLabelsVisible;
-        this.visualizer.updateTheme(this.state.arePointLabelsVisible);
-    }
-
-    handleSearchChange(query) {
-        this.state.searchQuery = query;
-        this.applyFiltersAndRender();
-    }
-
-    handleSearchCaseSensitiveChange(isCaseSensitive) {
-        this.state.isSearchCaseSensitive = isCaseSensitive;
-        this.applyFiltersAndRender();
-    }
-
-    handleTimeRangeChange(start, end) {
-        this.state.filterStartTime = start;
-        this.state.filterEndTime = end;
-        this.applyFiltersAndRender();
-    }
-
-    handleSourceVisibilityChange(sourceLabel, isVisible) {
-        if (isVisible) this.state.hiddenSources.delete(sourceLabel);
-        else this.state.hiddenSources.add(sourceLabel);
-        this.applyFiltersAndRender();
-    }
-
-    handleSourceNameChange(index, newName) {
-        this.state.renameSource(index, newName);
-        this.ui.updateVisualizationTitle(deriveTitle(this.state.sources));
-        this.ui.showSourceInfo(this.state.sources);
-        this.ui.renderSourceManager(this.state.sources, this.state.hiddenSources, this.state.negativeSpaceSource);
-        this.visualizer.updateData(this.state.allItems, this.state.data2D);
-        this.applyFiltersAndRender();
-    }
-
-    handleSourceNegativeSpaceToggle(sourceLabel) {
-        this.state.negativeSpaceSource = this.state.negativeSpaceSource === sourceLabel ? null : sourceLabel;
-        this.ui.renderSourceManager(this.state.sources, this.state.hiddenSources, this.state.negativeSpaceSource);
-        this.applyFiltersAndRender();
-    }
-
-    applyFiltersAndRender() {
-        const { items, coords, indices, highlights } = this.state.getFilteredView();
-        this.visualizer.updateFilteredView(items, coords, highlights, this.state.negativeSpaceSource);
-        this.ui.renderResponseList(items, indices, highlights);
-    }
-}
-
-new App();
+    const dataUrl = new URLSearchParams(window.location.search).get('data');
+    if (dataUrl) loadFromUrl(dataUrl);
+});

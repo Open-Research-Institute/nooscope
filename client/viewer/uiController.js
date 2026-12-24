@@ -310,12 +310,12 @@ export class UIController {
     setVisualizationTitle(name) {
         if (!this.titleAreaEl) return;
         this.titleAreaEl.innerHTML = '';
-        const titleEl = document.createElement('h2'); titleEl.className = 'text-xl font-semibold text-slate-800 flex items-center gap-2';
+        const titleEl = document.createElement('h2'); titleEl.className = 'text-xl font-semibold text-[var(--text)] flex items-center gap-2';
         const textSpan = document.createElement('span'); textSpan.textContent = name; textSpan.className = 'flex-1';
         const editButton = document.createElement('button'); editButton.title = 'Edit name'; editButton.className = 'title-edit-btn'; editButton.innerHTML = `<span class="material-symbols-outlined">edit</span>`;
         editButton.addEventListener('click', (e) => {
             e.preventDefault(); const currentName = textSpan.textContent; const input = document.createElement('input');
-            input.type = 'text'; input.value = currentName; input.className = 'text-xl font-semibold text-slate-900 bg-white border border-sky-500 rounded-lg px-2 py-1 w-full focus:outline-none focus:ring-2 focus:ring-sky-500';
+            input.type = 'text'; input.value = currentName; input.className = 'ns-input text-lg font-semibold';
             const save = () => { const newName = input.value.trim(); if (newName && newName !== currentName) { this.callbacks.onTitleChange(newName); textSpan.textContent = newName; } titleEl.replaceChild(textSpan, input); titleEl.appendChild(editButton); };
             input.addEventListener('blur', save); input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); if (e.key === 'Escape') { input.value = currentName; input.blur(); } });
             titleEl.replaceChild(input, textSpan); titleEl.removeChild(editButton); input.focus(); input.select();

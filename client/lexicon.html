@@ -3,27 +3,46 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script>document.documentElement.dataset.theme = localStorage.getItem('nooscope:theme') === 'light' ? 'light' : 'dark';</script>
+    <link rel="icon" type="image/png" href="./ori-icon.png">
     <link rel="stylesheet" type="text/css" href="./style.css">
-    <title>Noöscope — Lexicon</title>
+    <title>Noöscope — Words</title>
 </head>
-<body class="bg-slate-100 text-slate-900 font-sans antialiased">
-    <div class="container mx-auto px-4 py-8 sm:py-12 max-w-5xl">
-        <header class="text-center mb-8">
-            <h1 class="text-3xl font-bold text-sky-600 tracking-tight">
-                <a href="index.html" class="hover:text-sky-700 transition-colors">Noöscope</a> — Lexicon
-            </h1>
-            <p class="mt-2 text-slate-600">Word-level linguistic diversity derived directly from snapshots (no API key needed).</p>
-        </header>
+<body class="min-h-screen flex flex-col">
+    <div class="prism-bar"></div>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a href="index.html" class="brand">
+                <img src="./ori-icon.png" alt="Noöscope">
+                <span class="brand-name">Noöscope</span>
+            </a>
+            <nav class="view-switch" aria-label="Views">
+                <a href="index.html">Collect</a>
+                <a href="viewer.html">Map</a>
+                <a href="lexicon.html" class="active">Words</a>
+            </nav>
+            <div class="topbar-right">
+                <button id="theme-toggle" type="button" class="ns-btn">◐ Light</button>
+            </div>
+        </div>
+    </header>
 
-        <div id="empty-state" class="bg-white border border-slate-200 rounded-lg shadow-sm p-8 text-center">
-            <p class="text-slate-600 mb-4">Drop in a derived <code class="bg-slate-200 px-1 rounded">lexicon</code> JSON file, choose one, or load via <code class="bg-slate-200 px-1 rounded">?data=&lt;url&gt;</code>.</p>
-            <label for="load-file-input" class="inline-flex items-center px-4 py-2 bg-sky-600 text-white font-semibold rounded-lg shadow-sm hover:bg-sky-700 cursor-pointer transition-colors">Choose File</label>
+    <main class="max-w-4xl w-full mx-auto px-5 py-10 flex-1">
+        <div id="empty-state" class="ns-card max-w-md mx-auto my-8 text-center space-y-4">
+            <div class="space-y-1">
+                <h1 class="text-base font-semibold text-[var(--text)]">Open word counts</h1>
+                <p class="text-sm text-[var(--muted)]">
+                    Drop a word count file here or choose one from your computer.
+                </p>
+            </div>
+            <label for="load-file-input" class="ns-btn ns-btn-primary">Choose file</label>
             <input type="file" id="load-file-input" accept=".json" class="hidden" />
         </div>
 
-        <div id="status-area" class="mt-4 text-center text-slate-500"></div>
-        <div id="lexicon-content" class="hidden mt-2 space-y-8"></div>
-    </div>
+        <div id="status-area" class="text-xs text-[var(--muted)] mb-4"></div>
+        <div id="lexicon-content" class="hidden space-y-6"></div>
+    </main>
+
     <script type="module" src="./lexicon/main.js"></script>
 </body>
 </html>

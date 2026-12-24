@@ -1,3 +1,4 @@
+import { initThemeToggle } from '../shared/theme.js';
 import { sourceKeyFromUrl } from '../collectors/keys.js';
 import { createContext } from '../shared/message-format.js';
 import { fetchThreadForUrl as fetchHn } from '../collectors/hackernews/api.js';
@@ -8,9 +9,14 @@ import { parseYoutubeVideoUrl, fetchAllCommentsForVideo } from '../collectors/yo
 import { commentsToMessages as ytToMessages } from '../collectors/youtube/commentsToMessages.js';
 import twitterScraperCode from '../generated/twitter-scraper.js?raw';
 
+initThemeToggle();
+
 const collectForm = document.getElementById('collect-form');
 const sourceUrlInput = document.getElementById('source-url');
+const youtubeKeyWrap = document.getElementById('youtube-key-wrap');
 const youtubeKeyInput = document.getElementById('youtube-key');
+const keyPreview = document.getElementById('key-preview');
+const detectedCollector = document.getElementById('detected-collector');
 const collectStatus = document.getElementById('collect-status');
 
 const storeForm = document.getElementById('store-form');
@@ -22,6 +28,34 @@ const bookmarkletLink = document.getElementById('x-bookmarklet');
 if (bookmarkletLink) {
     bookmarkletLink.href = `javascript:${encodeURIComponent(twitterScraperCode)}`;
 }
+
+const LABELS = {
+    hackernews: 'Hacker News',
+    bluesky: 'Bluesky',
+    youtube: 'YouTube',
+    substack: 'Substack',
+    x: 'X',
+};
+
+sourceUrlInput?.addEventListener('input', () => {
+    const raw = sourceUrlInput.value.trim();
+    if (!raw) {
+        keyPreview.textContent = '';
+        detectedCollector.textContent = '';
+        youtubeKeyWrap?.classList.add('hidden');
+        return;
+    }
+    try {
+        const { collector, key } = sourceKeyFromUrl(raw);
+        keyPreview.textContent = LABELS[collector] || collector;
+        detectedCollector.textContent = key;
+        youtubeKeyWrap?.classList.toggle('hidden', collector !== 'youtube');
+    } catch {
+        keyPreview.textContent = '';
+        detectedCollector.textContent = '';
+        youtubeKeyWrap?.classList.add('hidden');
+    }
+});
 
 function downloadJson(filename, data) {
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -38,7 +72,7 @@ function downloadJson(filename, data) {
 collectForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const url = sourceUrlInput.value.trim();
-    collectStatus.textContent = 'Parsing URL...';
+    collectStatus.textContent = 'Reading link...';
 
     try {
         const { collector, key } = sourceKeyFromUrl(url);
@@ -53,72 +87,132 @@ collectForm?.addEventListener('submit', async (e) => {
             messages = bskyToMessages(thread);
         } else if (collector === 'youtube') {
             const apiKey = youtubeKeyInput.value.trim();
-            if (!apiKey) throw new Error('Enter a YouTube API key to collect YouTube comments in the browser.');
+            if (!apiKey) throw new Error('Enter your YouTube API key to collect YouTube comments.');
             const videoId = parseYoutubeVideoUrl(url);
             const data = await fetchAllCommentsForVideo(videoId, apiKey, (msg) => { collectStatus.textContent = msg; });
             messages = ytToMessages(data);
         } else {
-            throw new Error(`"${collector}" cannot be collected directly from a browser. Use the server CLI or bookmarklet.`);
+            throw new Error(`This link needs to be collected from the server or the X bookmarklet.`);
         }
 
         const context = createContext({ collector, source: url });
         const stamp = context.collectedAt.replaceAll(':', '-');
         const filename = `${key}__${stamp}.json`;
         downloadJson(filename, { context, messages });
-        collectStatus.textContent = `Downloaded ${filename} (${messages.length} messages).`;
+        collectStatus.textContent = `Downloaded ${messages.length} posts (${filename}).`;
     } catch (err) {
-        collectStatus.textContent = `Error: ${err.message}`;
+        collectStatus.textContent = err.message;
     }
 });
 
+function buildSectionLabel(text) {
+    const p = document.createElement('p');
+    p.className = 'text-xs font-medium text-[var(--muted)] mb-2';
+    p.textContent = text;
+    return p;
+}
+
+const LAST_STORE_KEY = 'nooscope:lastStore';
+
 async function loadStore(rawUrl) {
     const base = rawUrl.replace(/\/$/, '');
-    storeStatus.textContent = `Loading ${base}/index.json...`;
+    storeStatus.textContent = 'Loading...';
     storeContents.textContent = '';
 
     try {
         const res = await fetch(`${base}/index.json`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) throw new Error(`Could not open collection (HTTP ${res.status})`);
         const index = await res.json();
-        storeStatus.textContent = `Loaded store: ${(index.sources || []).length} snapshots, ${(index.derived || []).length} derived files.`;
-
+        try { localStorage.setItem(LAST_STORE_KEY, base); } catch { /* ignore */ }
+        const sources = index.sources || [];
         const derived = index.derived || [];
+        storeStatus.textContent = `${sources.length} saved ${sources.length === 1 ? 'thread' : 'threads'} · ${derived.length} ${derived.length === 1 ? 'view' : 'views'}`;
+
         if (derived.length > 0) {
-            const h3 = document.createElement('h3');
-            h3.textContent = 'Derived views';
-            const ul = document.createElement('ul');
+            const wrap = document.createElement('div');
+            wrap.appendChild(buildSectionLabel('Views'));
+            const list = document.createElement('div');
+            list.className = 'ns-list';
+
             for (const item of derived) {
-                const li = document.createElement('li');
+                const row = document.createElement('div');
+                row.className = 'ns-list-row';
+
+                const isLexicon = item.step === 'lexicon';
+                const left = document.createElement('div');
+                left.className = 'flex items-center gap-2 min-w-0';
+                const tag = document.createElement('span');
+                tag.className = 'ns-pill';
+                tag.textContent = isLexicon ? 'Words' : 'Map';
+                const name = document.createElement('span');
+                name.className = 'text-[var(--text)] truncate';
+                name.textContent = item.hash;
+                left.append(tag, name);
+
                 const fileUrl = `${base}/${item.path}`;
-                const targetPage = item.step === 'lexicon' ? 'lexicon.html' : 'viewer.html';
-                const a = document.createElement('a');
-                a.href = `${targetPage}?data=${encodeURIComponent(fileUrl)}`;
-                a.textContent = `${item.step}: ${item.hash} (${(item.inputs || []).join(', ')})`;
-                li.appendChild(a);
-                ul.appendChild(li);
+                const targetPage = isLexicon ? 'lexicon.html' : 'viewer.html';
+                const relHref = `${targetPage}?data=${encodeURIComponent(fileUrl)}`;
+
+                const actions = document.createElement('div');
+                actions.className = 'flex items-center gap-3 shrink-0';
+
+                const copyBtn = document.createElement('button');
+                copyBtn.type = 'button';
+                copyBtn.className = 'text-xs text-[var(--muted)] hover:text-[var(--text)] cursor-pointer bg-transparent border-0 p-0';
+                copyBtn.textContent = 'Copy link';
+                copyBtn.addEventListener('click', async () => {
+                    const shareUrl = new URL(relHref, window.location.href).href;
+                    try {
+                        await navigator.clipboard.writeText(shareUrl);
+                        copyBtn.textContent = 'Copied';
+                        setTimeout(() => { copyBtn.textContent = 'Copy link'; }, 1500);
+                    } catch {
+                        window.prompt('Copy share link:', shareUrl);
+                    }
+                });
+
+                const open = document.createElement('a');
+                open.href = relHref;
+                open.className = 'text-xs font-medium text-[var(--text)] hover:underline';
+                open.textContent = isLexicon ? 'Open words →' : 'Open map →';
+
+                actions.append(copyBtn, open);
+                row.append(left, actions);
+                list.appendChild(row);
             }
-            storeContents.append(h3, ul);
+            wrap.appendChild(list);
+            storeContents.appendChild(wrap);
         }
 
-        const sources = index.sources || [];
         if (sources.length > 0) {
-            const h3 = document.createElement('h3');
-            h3.textContent = 'Snapshots';
-            const ul = document.createElement('ul');
+            const wrap = document.createElement('div');
+            wrap.appendChild(buildSectionLabel('Saved posts'));
+            const list = document.createElement('div');
+            list.className = 'ns-list';
+
             for (const s of sources) {
-                const li = document.createElement('li');
-                const a = document.createElement('a');
-                a.href = `${base}/${s.path}`;
-                a.target = '_blank';
-                a.rel = 'noopener noreferrer';
-                a.textContent = `${s.key} (${s.collectedAt}, ${s.messageCount} messages)`;
-                li.appendChild(a);
-                ul.appendChild(li);
+                const row = document.createElement('div');
+                row.className = 'ns-list-row';
+
+                const left = document.createElement('div');
+                left.className = 'min-w-0 truncate text-[var(--text-2)]';
+                left.textContent = `${s.key} · ${s.messageCount} posts`;
+
+                const link = document.createElement('a');
+                link.href = `${base}/${s.path}`;
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
+                link.className = 'text-xs text-[var(--muted)] hover:text-[var(--text)] shrink-0';
+                link.textContent = 'File ↗';
+
+                row.append(left, link);
+                list.appendChild(row);
             }
-            storeContents.append(h3, ul);
+            wrap.appendChild(list);
+            storeContents.appendChild(wrap);
         }
     } catch (err) {
-        storeStatus.textContent = `Could not load store: ${err.message}`;
+        storeStatus.textContent = err.message;
     }
 }
 
@@ -127,7 +221,10 @@ storeForm?.addEventListener('submit', (e) => {
     loadStore(storeUrlInput.value.trim());
 });
 
-const initialStore = new URLSearchParams(window.location.search).get('store');
+let initialStore = new URLSearchParams(window.location.search).get('store');
+if (!initialStore) {
+    try { initialStore = localStorage.getItem(LAST_STORE_KEY); } catch { /* ignore */ }
+}
 if (initialStore) {
     storeUrlInput.value = initialStore;
     loadStore(initialStore);
