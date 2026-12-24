@@ -10,7 +10,7 @@ server/   reference implementation: collectors, derive steps, read-only store HT
 client/   static pages: run page, map viewer, lexicon viewer, browser collectors, X bookmarklet
 ```
 
-- **Server (`server/`):** the source of truth for collectors, derive steps, and the store. Serves `index.json`, `sources/`, and `derived/` read-only with `Access-Control-Allow-Origin: *`. Serves no pages. See [server/README.md](./server/README.md).
+- **Server (`server/`):** the source of truth for collectors, derive steps, and the store. Serves `index.json`, `sources/`, and `derived/` read-only with `Access-Control-Allow-Origin: *`. Serves no pages. See [server/README.md](./server/README.md) and [docs/run-a-store.md](./docs/run-a-store.md).
 - **Client (`client/`):** static pages with zero shared code from `server/`. Can browse any store URL, load local files (`?data=<url>`), or collect supported sources directly in the browser.
 - **Spec (`docs/spec.md`):** defines snapshot format, deterministic `url -> key` normalization (`docs/source-keys.test.json`), and store layout so independent stores can sync without collisions.
 

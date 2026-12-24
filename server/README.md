@@ -4,6 +4,8 @@ Reference implementation of the Noöscope store, collectors, derive steps, and r
 
 The server serves **no HTML pages** and accepts **no HTTP writes**. Whoever owns the machine runs `nooscope collect` / `nooscope derive` / `nooscope sync` from the CLI, and `nooscope serve` exposes the resulting store read-only with `Access-Control-Allow-Origin: *`.
 
+For a full step-by-step setup guide (laptop, Linux VPS with `systemd` + Caddy, or static hosting), see [docs/run-a-store.md](../docs/run-a-store.md).
+
 ## Setup
 
 ```bash
