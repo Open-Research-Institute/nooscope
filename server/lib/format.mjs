@@ -1,0 +1,45 @@
+// Standard snapshot format helpers (docs/spec.md v0.2).
+
+export const SPEC_VERSION = '0.2';
+
+export function buildSnapshot(context, messages) {
+    if (!context || typeof context !== 'object') {
+        throw new Error('Snapshot context must be an object.');
+    }
+    if (!context.collector) {
+        throw new Error('Snapshot context.collector is required.');
+    }
+    if (!Array.isArray(messages)) {
+        throw new Error('Snapshot messages must be an array.');
+    }
+    const collectedAt = context.collectedAt || new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+    return {
+        context: {
+            version: SPEC_VERSION,
+            ...context,
+            collectedAt,
+        },
+        messages,
+    };
+}
+
+export function validateSnapshot(data) {
+    if (!data || typeof data !== 'object') throw new Error('Snapshot must be a JSON object.');
+    if (!data.context || typeof data.context !== 'object') throw new Error('Snapshot is missing context.');
+    if (!data.context.collector) throw new Error('Snapshot is missing context.collector.');
+    if (!data.context.collectedAt) throw new Error('Snapshot is missing context.collectedAt.');
+    if (!Array.isArray(data.messages)) throw new Error('Snapshot is missing messages array.');
+    return data;
+}
+
+export function messagesToViewerItems(messages, sourceIndex = 0) {
+    return messages.map((msg) => ({
+        id: msg.id,
+        content: msg.text ?? '',
+        author: msg.author ?? '',
+        timestamp: msg.timestamp ?? null,
+        url: msg.metadata?.sourceUrl ?? null,
+        likes: msg.metadata?.likes ?? 0,
+        sourceIndex,
+    }));
+}

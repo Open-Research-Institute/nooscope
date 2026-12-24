@@ -1,0 +1,210 @@
+// Plain-file Noöscope store:
+//   <store>/index.json
+//   <store>/sources/<key>/<collectedAt>.json
+//   <store>/derived/<step>/<hash>.json
+
+import crypto from 'node:crypto';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { collectedAtToFilename } from './keys.mjs';
+import { SPEC_VERSION, validateSnapshot } from './format.mjs';
+
+export function sha256Buffer(buf) {
+    return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+export function canonicalJson(value) {
+    if (value === null || typeof value !== 'object') return JSON.stringify(value);
+    if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+    const keys = Object.keys(value).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
+}
+
+export function derivedHash({ step, inputs, params = {} }) {
+    const sortedInputs = [...inputs].sort((a, b) => a.path.localeCompare(b.path));
+    const payload = canonicalJson({ step, inputs: sortedInputs, params });
+    return crypto.createHash('sha256').update(payload).digest('hex').slice(0, 16);
+}
+
+async function atomicWriteFile(filePath, content) {
+    await fsp.mkdir(path.dirname(filePath), { recursive: true });
+    const tmp = `${filePath}.tmp-${crypto.randomUUID()}`;
+    try {
+        await fsp.writeFile(tmp, content);
+        await fsp.rename(tmp, filePath);
+    } catch (err) {
+        await fsp.rm(tmp, { force: true });
+        throw err;
+    }
+}
+
+async function listJsonFiles(dir) {
+    let entries;
+    try {
+        entries = await fsp.readdir(dir, { withFileTypes: true });
+    } catch (err) {
+        if (err.code === 'ENOENT') return [];
+        throw err;
+    }
+    const out = [];
+    for (const entry of entries) {
+        if (entry.name.startsWith('.')) continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+            out.push(...await listJsonFiles(full));
+        } else if (entry.name.endsWith('.json')) {
+            out.push(full);
+        }
+    }
+    return out;
+}
+
+// Writes an immutable snapshot under sources/<key>/<collectedAtFile>.json.
+// Never overwrites an existing snapshot file.
+export async function writeSnapshot(storeDir, key, snapshot) {
+    validateSnapshot(snapshot);
+    const filename = collectedAtToFilename(snapshot.context.collectedAt);
+    const relPath = path.posix.join('sources', key, filename);
+    const fullPath = path.join(storeDir, relPath);
+
+    try {
+        await fsp.access(fullPath);
+        throw new Error(`Snapshot already exists (refusing to overwrite): ${relPath}`);
+    } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+    }
+
+    const buf = Buffer.from(JSON.stringify(snapshot, null, 2) + '\n', 'utf8');
+    await atomicWriteFile(fullPath, buf);
+    await rebuildIndex(storeDir);
+
+    return { path: relPath, sha256: sha256Buffer(buf), bytes: buf.length };
+}
+
+// Writes a derived artifact under derived/<step>/<hash>.json.
+// Stores lightweight provenance metadata on the file's `_meta` block if not present.
+export async function writeDerived(storeDir, { step, inputs, params = {}, data }) {
+    const hash = derivedHash({ step, inputs, params });
+    const relPath = path.posix.join('derived', step, `${hash}.json`);
+    const fullPath = path.join(storeDir, relPath);
+
+    const payload = {
+        ...data,
+        _meta: {
+            step,
+            hash,
+            inputs: inputs.map((i) => i.path).sort(),
+            params,
+            derivedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+        },
+    };
+    const buf = Buffer.from(JSON.stringify(payload, null, 2) + '\n', 'utf8');
+    await atomicWriteFile(fullPath, buf);
+    await rebuildIndex(storeDir);
+
+    return { step, hash, path: relPath, sha256: sha256Buffer(buf), bytes: buf.length };
+}
+
+export async function readStoreFile(storeDir, relPath) {
+    const fullPath = path.join(storeDir, relPath);
+    const buf = await fsp.readFile(fullPath);
+    return { path: relPath, sha256: sha256Buffer(buf), bytes: buf.length, data: JSON.parse(buf.toString('utf8')) };
+}
+
+// Rebuilds <store>/index.json from the actual files on disk.
+export async function rebuildIndex(storeDir) {
+    const sources = [];
+    for (const full of await listJsonFiles(path.join(storeDir, 'sources'))) {
+        const relPath = path.relative(storeDir, full).split(path.sep).join('/');
+        const parts = relPath.split('/');
+        if (parts.length !== 3) continue; // sources/<key>/<file>.json
+        const key = parts[1];
+        const buf = await fsp.readFile(full);
+        const parsed = JSON.parse(buf.toString('utf8'));
+        sources.push({
+            key,
+            collectedAt: parsed.context?.collectedAt ?? null,
+            path: relPath,
+            sha256: sha256Buffer(buf),
+            bytes: buf.length,
+            collector: parsed.context?.collector ?? null,
+            source: parsed.context?.source ?? null,
+            messageCount: Array.isArray(parsed.messages) ? parsed.messages.length : 0,
+        });
+    }
+    sources.sort((a, b) => a.path.localeCompare(b.path));
+
+    const derived = [];
+    for (const full of await listJsonFiles(path.join(storeDir, 'derived'))) {
+        const relPath = path.relative(storeDir, full).split(path.sep).join('/');
+        const parts = relPath.split('/');
+        if (parts.length !== 3) continue; // derived/<step>/<hash>.json
+        const step = parts[1];
+        const hash = path.basename(parts[2], '.json');
+        const buf = await fsp.readFile(full);
+        const parsed = JSON.parse(buf.toString('utf8'));
+        derived.push({
+            step,
+            hash,
+            path: relPath,
+            sha256: sha256Buffer(buf),
+            bytes: buf.length,
+            inputs: parsed._meta?.inputs ?? [],
+            params: parsed._meta?.params ?? {},
+        });
+    }
+    derived.sort((a, b) => a.path.localeCompare(b.path));
+
+    const index = {
+        version: SPEC_VERSION,
+        updatedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+        sources,
+        derived,
+    };
+
+    await atomicWriteFile(path.join(storeDir, 'index.json'), JSON.stringify(index, null, 2) + '\n');
+    return index;
+}
+
+// Pulls missing files from a remote store URL into storeDir.
+// Never overwrites existing files; verifies SHA-256 on every downloaded file.
+export async function syncFromRemote(storeDir, remoteUrl, { fetchImpl = fetch, onLog } = {}) {
+    const base = remoteUrl.replace(/\/$/, '');
+    const res = await fetchImpl(`${base}/index.json`);
+    if (!res.ok) throw new Error(`Failed to fetch ${base}/index.json (${res.status})`);
+    const remoteIndex = await res.json();
+
+    const entries = [...(remoteIndex.sources || []), ...(remoteIndex.derived || [])];
+    let downloaded = 0;
+    let skipped = 0;
+
+    for (const entry of entries) {
+        if (!entry.path || entry.path.includes('..') || (!entry.path.startsWith('sources/') && !entry.path.startsWith('derived/'))) {
+            throw new Error(`Refusing unsafe remote path: "${entry.path}"`);
+        }
+        const dest = path.join(storeDir, entry.path);
+        try {
+            await fsp.access(dest);
+            skipped++;
+            continue;
+        } catch (err) {
+            if (err.code !== 'ENOENT') throw err;
+        }
+
+        const fileRes = await fetchImpl(`${base}/${entry.path}`);
+        if (!fileRes.ok) throw new Error(`Failed to fetch ${entry.path} (${fileRes.status})`);
+        const buf = Buffer.from(await fileRes.arrayBuffer());
+        if (entry.sha256) {
+            const actual = sha256Buffer(buf);
+            if (actual !== entry.sha256) {
+                throw new Error(`SHA-256 mismatch for ${entry.path}: expected ${entry.sha256}, got ${actual}`);
+            }
+        }
+        await atomicWriteFile(dest, buf);
+        downloaded++;
+        onLog?.(`synced ${entry.path} (${buf.length} bytes)`);
+    }
+
+    const index = await rebuildIndex(storeDir);
+    return { downloaded, skipped, index };
+}
