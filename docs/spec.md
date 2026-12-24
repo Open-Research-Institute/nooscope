@@ -94,7 +94,7 @@ A store is a plain directory of static JSON files so any static host, local disk
 ├── index.json                             # manifest of all snapshots and derived files
 ├── sources/
 │   └── <key>/
-│       └── <collectedAtFile>.json         # immutable snapshot
+│       └── messages.json                  # default snapshot for this source
 └── derived/
     └── <step>/
         └── <hash>.json                    # deterministic derived output
@@ -102,8 +102,9 @@ A store is a plain directory of static JSON files so any static host, local disk
 
 ### Snapshot filenames
 
-- `<collectedAtFile>` is `context.collectedAt` in UTC with `:` replaced by `-`, e.g. `2026-12-24T10-00-00Z.json` (portable across Linux, macOS, and Windows).
-- Snapshots are **append-only** and never overwrite an earlier snapshot of the same source.
+- Each source defaults to `sources/<key>/messages.json` so any store collecting the same thread writes to the same predictable path and can be reused directly.
+- Running `nooscope collect` when `sources/<key>/messages.json` already exists skips the network fetch and prints a reminder to pass `--refresh` if you want to overwrite it.
+- To preserve an older capture before refreshing, rename the existing file inside `sources/<key>/` (e.g. `2026-12-24.json`). `index.json` tracks every `.json` file under `sources/<key>/`, and `context.collectedAt` inside each file records when it was captured.
 
 ### Derived filenames
 
@@ -126,7 +127,7 @@ Lists every file in the store along with its SHA-256 content hash, byte size, an
     {
       "key": "hn-41234567",
       "collectedAt": "2026-12-24T10:00:00Z",
-      "path": "sources/hn-41234567/2026-12-24T10-00-00Z.json",
+      "path": "sources/hn-41234567/messages.json",
       "sha256": "...",
       "bytes": 48210,
       "collector": "hackernews",
@@ -141,7 +142,7 @@ Lists every file in the store along with its SHA-256 content hash, byte size, an
       "path": "derived/map/a1b2c3d4e5f60718.json",
       "sha256": "...",
       "bytes": 91304,
-      "inputs": ["sources/hn-41234567/2026-12-24T10-00-00Z.json"],
+      "inputs": ["sources/hn-41234567/messages.json"],
       "params": { "method": "pca", "model": "text-embedding-3-small" }
     }
   ]

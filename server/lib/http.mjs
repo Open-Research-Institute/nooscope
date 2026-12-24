@@ -14,7 +14,7 @@ const CORS = {
     'Access-Control-Max-Age': '86400',
 };
 
-const ALLOWED_PATH_RE = /^(index\.json|sources\/[a-z0-9][a-zA-Z0-9._-]*\/[0-9T-]+Z\.json|derived\/[a-z0-9_-]+\/[a-f0-9]+\.json)$/;
+const ALLOWED_PATH_RE = /^(index\.json|sources\/[a-z0-9][a-zA-Z0-9._-]*\/[a-zA-Z0-9][a-zA-Z0-9._-]*\.json|derived\/[a-z0-9_-]+\/[a-f0-9]+\.json)$/;
 
 function sendJson(res, status, body) {
     res.writeHead(status, { ...CORS, 'Content-Type': 'application/json; charset=utf-8' });
@@ -53,9 +53,9 @@ export function createStoreServer(storeDir) {
             return sendJson(res, 403, { error: 'Forbidden.' });
         }
 
-        const cacheControl = pathname === 'index.json'
-            ? 'no-cache'
-            : 'public, max-age=31536000, immutable';
+        const cacheControl = pathname.startsWith('derived/')
+            ? 'public, max-age=31536000, immutable'
+            : 'no-cache';
 
         if (req.method === 'HEAD') {
             fsp.stat(fullPath).then((st) => {

@@ -11,7 +11,7 @@ async function tempDir() {
     return fsp.mkdtemp(path.join(os.tmpdir(), 'nooscope-store-test-'));
 }
 
-test('writeSnapshot is append-only and updates index.json', async () => {
+test('writeSnapshot writes messages.json, refuses overwrite by default, and supports overwrite: true', async () => {
     const dir = await tempDir();
     try {
         const snap = buildSnapshot(
@@ -19,15 +19,27 @@ test('writeSnapshot is append-only and updates index.json', async () => {
             [{ id: '123', author: 'alice', text: 'hello', timestamp: '2026-12-24T09:00:00Z' }],
         );
         const written = await writeSnapshot(dir, 'hn-123', snap);
-        assert.equal(written.path, 'sources/hn-123/2026-12-24T10-00-00Z.json');
+        assert.equal(written.path, 'sources/hn-123/messages.json');
 
-        // Same timestamp must refuse to overwrite
+        // Without overwrite: true, must refuse to overwrite
         await assert.rejects(() => writeSnapshot(dir, 'hn-123', snap), /refusing to overwrite/);
+
+        // With overwrite: true, replaces messages.json and updates index.json
+        const updated = buildSnapshot(
+            { collector: 'hackernews', source: 'https://news.ycombinator.com/item?id=123', collectedAt: '2026-12-24T12:00:00Z' },
+            [
+                { id: '123', author: 'alice', text: 'hello', timestamp: '2026-12-24T09:00:00Z' },
+                { id: '124', author: 'bob', text: 'reply', timestamp: '2026-12-24T11:00:00Z' },
+            ],
+        );
+        const overwritten = await writeSnapshot(dir, 'hn-123', updated, { overwrite: true });
+        assert.equal(overwritten.path, 'sources/hn-123/messages.json');
 
         const index = JSON.parse(await fsp.readFile(path.join(dir, 'index.json'), 'utf8'));
         assert.equal(index.sources.length, 1);
         assert.equal(index.sources[0].key, 'hn-123');
-        assert.equal(index.sources[0].messageCount, 1);
+        assert.equal(index.sources[0].messageCount, 2);
+        assert.equal(index.sources[0].collectedAt, '2026-12-24T12:00:00Z');
     } finally {
         await fsp.rm(dir, { recursive: true, force: true });
     }

@@ -12,7 +12,7 @@ A modular pipeline for collecting internet discourse into plain-file stores and 
 
 ## How it works
 
-1. **Collect:** turn any supported thread or publication link into a standard snapshot (`sources/<key>/<timestamp>.json`).
+1. **Collect:** turn any supported thread or publication link into a standard snapshot (`sources/<key>/messages.json`).
 2. **Derive:** compute deterministic views from snapshots (2D semantic maps, word counts, and future lenses) under `derived/<step>/<hash>.json`.
 3. **View & Sync:** open any store in the hosted web app or a local static viewer, or sync missing files from someone else's store with SHA-256 verification.
 
@@ -22,7 +22,7 @@ A modular pipeline for collecting internet discourse into plain-file stores and 
                       ▼
         ┌───────────────────────────┐
         │   Plain-file Store        │  index.json
-        │   (read-only, CORS: *)    │  sources/<key>/<timestamp>.json
+        │   (read-only, CORS: *)    │  sources/<key>/messages.json
         └─────────────┬─────────────┘  derived/<step>/<hash>.json
                       │
           ┌───────────┴───────────┐
@@ -59,7 +59,7 @@ npm install
 npm link
 
 # Collect a thread (no API key needed for HN, Bluesky, or Substack)
-nooscope collect https://news.ycombinator.com/item?id=41234567
+nooscope collect "https://news.ycombinator.com/item?id=41234567"
 
 # Build word counts (no API key needed) or a 2D map (needs OPENAI_API_KEY)
 nooscope derive lexicon hn-41234567

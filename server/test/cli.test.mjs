@@ -42,6 +42,40 @@ test('CLI derive lexicon accepts shorthand source key and ls lists store', async
         assert.match(listed.stdout, /Snapshots \(1\)/);
         assert.match(listed.stdout, /hn-42/);
         assert.match(listed.stdout, /Derived \(1\)/);
+
+        // Re-collecting the same URL without --refresh skips without hitting the network
+        const skipped = await runCli(['collect', 'https://news.ycombinator.com/item?id=42', '-s', dir]);
+        assert.match(skipped.stdout, /already collected at sources\/hn-42\/messages\.json — pass --refresh to re-collect/);
+    } finally {
+        await fsp.rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('CLI derive shorthand prefers messages.json over renamed snapshots', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'nooscope-cli-prefer-'));
+    try {
+        const current = buildSnapshot(
+            { collector: 'hackernews', source: 'https://news.ycombinator.com/item?id=77', collectedAt: '2026-12-24T12:00:00Z' },
+            [{ id: '77', author: 'alice', text: 'current fresh snapshot token', timestamp: '2026-12-24T11:00:00Z' }],
+        );
+        await writeSnapshot(dir, 'hn-77', current);
+
+        // Place a renamed older snapshot that sorts alphabetically AFTER messages.json
+        const archived = buildSnapshot(
+            { collector: 'hackernews', source: 'https://news.ycombinator.com/item?id=77', collectedAt: '2026-12-24T08:00:00Z' },
+            [{ id: '77', author: 'alice', text: 'archived old snapshot token', timestamp: '2026-12-24T07:00:00Z' }],
+        );
+        await fsp.writeFile(
+            path.join(dir, 'sources', 'hn-77', 'v1-old.json'),
+            JSON.stringify(archived, null, 2) + '\n',
+            'utf8',
+        );
+
+        const derived = await runCli(['derive', 'lexicon', 'hn-77', '-s', dir]);
+        const match = derived.stdout.match(/saved (derived\/lexicon\/[a-f0-9]+\.json)/);
+        assert.ok(match);
+        const lex = JSON.parse(await fsp.readFile(path.join(dir, match[1]), 'utf8'));
+        assert.deepEqual(lex._meta.inputs, ['sources/hn-77/messages.json']);
     } finally {
         await fsp.rm(dir, { recursive: true, force: true });
     }

@@ -3,7 +3,17 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadEnv } from '../lib/env.mjs';
-import { readStoreFile, rebuildIndex, syncFromRemote, writeDerived, writeSnapshot } from '../lib/store.mjs';
+import { sourceKeyFromUrl } from '../lib/keys.mjs';
+import {
+    DEFAULT_SNAPSHOT_FILENAME,
+    readStoreFile,
+    rebuildIndex,
+    snapshotPath,
+    storeFileExists,
+    syncFromRemote,
+    writeDerived,
+    writeSnapshot,
+} from '../lib/store.mjs';
 import { startStoreServer } from '../lib/http.mjs';
 import { collectUrl } from '../collectors/index.mjs';
 import { DEFAULT_EMBED_MODEL, embedItems } from '../derive/embed.mjs';
@@ -42,18 +52,20 @@ Options:
   -n, --max <count>          Limit number of posts/tweets collected
       --from <YYYY-MM-DD>    Start date (X / Community Archive)
       --to <YYYY-MM-DD>      End date (X / Community Archive)
+      --refresh              Re-collect and overwrite an existing snapshot
   -h, --help                 Show this help
 
 Examples:
-  nooscope collect https://news.ycombinator.com/item?id=41234567
-  nooscope collect https://www.astralcodexten.com -c substack -n 50
-  nooscope collect https://x.com/visakanv --from 2024-01-01 --to 2024-12-31
+  nooscope collect "https://news.ycombinator.com/item?id=41234567"
+  nooscope collect "https://news.ycombinator.com/item?id=41234567" --refresh
+  nooscope collect "https://www.astralcodexten.com" -c substack -n 50
+  nooscope collect "https://x.com/visakanv" --from 2024-01-01 --to 2024-12-31
 `,
     derive: `Usage: nooscope derive <map|lexicon> <key-or-snapshot...> [options]
 
 Build a derived view from one or more snapshots.
-You can pass a source key (like "hn-41234567" to use its latest snapshot)
-or an explicit snapshot path (like "sources/hn-41234567/2026-12-24T10-00-00Z.json").
+You can pass a source key (like "hn-41234567" to use sources/hn-41234567/messages.json)
+or an explicit snapshot path (like "sources/hn-41234567/messages.json").
 
 Options:
   -s, --store <dir>          Store directory (default: $NOOSCOPE_STORE or ./store)
@@ -121,6 +133,7 @@ const CLI_OPTIONS = {
     max: { type: 'string', short: 'n' },
     from: { type: 'string' },
     to: { type: 'string' },
+    refresh: { type: 'boolean' },
     method: { type: 'string', short: 'm' },
     model: { type: 'string' },
     dedup: { type: 'boolean', short: 'd' },
@@ -130,8 +143,8 @@ const CLI_OPTIONS = {
     help: { type: 'boolean', short: 'h' },
 };
 
-// Resolves either a snapshot path ("sources/hn-1/2026-...json") or a shorthand
-// source key ("hn-1", picking its latest snapshot in the store).
+// Resolves either a snapshot path ("sources/hn-1/messages.json") or a shorthand
+// source key ("hn-1", preferring messages.json if present, else the latest .json).
 async function resolveSnapshotPath(storeDir, input) {
     if (input.endsWith('.json')) {
         return path.isAbsolute(input)
@@ -152,7 +165,10 @@ async function resolveSnapshotPath(storeDir, input) {
     if (files.length === 0) {
         throw new Error(`No snapshots found for source key "${input}" in ${storeDir}`);
     }
-    return path.posix.join('sources', input, files[files.length - 1]);
+    const chosen = files.includes(DEFAULT_SNAPSHOT_FILENAME)
+        ? DEFAULT_SNAPSHOT_FILENAME
+        : files[files.length - 1];
+    return path.posix.join('sources', input, chosen);
 }
 
 async function main() {
@@ -228,6 +244,16 @@ async function main() {
             console.error(HELP.collect);
             process.exit(1);
         }
+        const { key: resolvedKey } = sourceKeyFromUrl(url, {
+            collector: flags.collector,
+            from: flags.from,
+            to: flags.to,
+        });
+        const existingPath = snapshotPath(resolvedKey);
+        if (!flags.refresh && await storeFileExists(storeDir, existingPath)) {
+            console.log(`already collected at ${existingPath} — pass --refresh to re-collect`);
+            return;
+        }
         const max = flags.max ? Number(flags.max) : Infinity;
         const { key, snapshot } = await collectUrl(url, {
             collector: flags.collector,
@@ -237,7 +263,7 @@ async function main() {
             maxTweets: max,
             onLog: (m) => console.log(`[collect] ${m}`),
         });
-        const written = await writeSnapshot(storeDir, key, snapshot);
+        const written = await writeSnapshot(storeDir, key, snapshot, { overwrite: Boolean(flags.refresh) });
         console.log(`saved ${written.path} (key: ${key}, ${snapshot.messages.length} messages, ${written.bytes} bytes)`);
         return;
     }

@@ -40,10 +40,10 @@ CA_API_KEY=cak_...
 Collect a thread, build a view, and serve the store:
 
 ```bash
-# 1. Collect a Hacker News thread (no API key needed)
-nooscope collect https://news.ycombinator.com/item?id=41234567
+# 1. Collect a Hacker News thread (no API key needed; quote URLs with ?)
+nooscope collect "https://news.ycombinator.com/item?id=41234567"
 
-# 2. Build word counts from that thread's latest snapshot (no API key needed)
+# 2. Build word counts from that thread's snapshot (no API key needed)
 nooscope derive lexicon hn-41234567
 
 # 3. Optional: build a 2D map (requires OPENAI_API_KEY)

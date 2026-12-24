@@ -1,13 +1,28 @@
 // Plain-file Noöscope store:
 //   <store>/index.json
-//   <store>/sources/<key>/<collectedAt>.json
+//   <store>/sources/<key>/messages.json
 //   <store>/derived/<step>/<hash>.json
 
 import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { collectedAtToFilename } from './keys.mjs';
 import { SPEC_VERSION, validateSnapshot } from './format.mjs';
+
+export const DEFAULT_SNAPSHOT_FILENAME = 'messages.json';
+
+export function snapshotPath(key) {
+    return path.posix.join('sources', key, DEFAULT_SNAPSHOT_FILENAME);
+}
+
+export async function storeFileExists(storeDir, relPath) {
+    try {
+        await fsp.access(path.join(storeDir, relPath));
+        return true;
+    } catch (err) {
+        if (err.code === 'ENOENT') return false;
+        throw err;
+    }
+}
 
 export function sha256Buffer(buf) {
     return crypto.createHash('sha256').update(buf).digest('hex');
@@ -59,19 +74,15 @@ async function listJsonFiles(dir) {
     return out;
 }
 
-// Writes an immutable snapshot under sources/<key>/<collectedAtFile>.json.
-// Never overwrites an existing snapshot file.
-export async function writeSnapshot(storeDir, key, snapshot) {
+// Writes a snapshot under sources/<key>/messages.json.
+// Refuses to overwrite unless { overwrite: true } is explicitly passed.
+export async function writeSnapshot(storeDir, key, snapshot, { overwrite = false } = {}) {
     validateSnapshot(snapshot);
-    const filename = collectedAtToFilename(snapshot.context.collectedAt);
-    const relPath = path.posix.join('sources', key, filename);
+    const relPath = snapshotPath(key);
     const fullPath = path.join(storeDir, relPath);
 
-    try {
-        await fsp.access(fullPath);
+    if (!overwrite && await storeFileExists(storeDir, relPath)) {
         throw new Error(`Snapshot already exists (refusing to overwrite): ${relPath}`);
-    } catch (err) {
-        if (err.code !== 'ENOENT') throw err;
     }
 
     const buf = Buffer.from(JSON.stringify(snapshot, null, 2) + '\n', 'utf8');
