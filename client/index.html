@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Noöscope</title>
+</head>
+<body>
+    <main style="max-width: 720px; margin: 2rem auto; padding: 0 1rem; font-family: system-ui, sans-serif; line-height: 1.5;">
+        <header>
+            <h1>Noöscope</h1>
+            <nav>
+                <a href="viewer.html">Map Viewer</a> ·
+                <a href="lexicon.html">Lexicon Viewer</a>
+            </nav>
+        </header>
+
+        <section style="margin-top: 2rem;">
+            <h2>Collect in browser</h2>
+            <p>Supports Hacker News, Bluesky, and YouTube (with your own YouTube API key). Downloads a standard v0.2 snapshot JSON.</p>
+            <form id="collect-form" style="display: grid; gap: 0.5rem;">
+                <input id="source-url" type="url" required placeholder="https://news.ycombinator.com/item?id=... or https://bsky.app/profile/.../post/..." />
+                <input id="youtube-key" type="password" placeholder="YouTube API key (only needed for YouTube links)" />
+                <button type="submit">Collect snapshot</button>
+            </form>
+            <p id="collect-status"></p>
+        </section>
+
+        <section style="margin-top: 2rem;">
+            <h2>Browse a store</h2>
+            <p>Point at any Noöscope store URL (serving <code>index.json</code>) to open its derived maps or lexicons.</p>
+            <form id="store-form" style="display: flex; gap: 0.5rem;">
+                <input id="store-url" type="url" required placeholder="http://127.0.0.1:8787" style="flex: 1;" />
+                <button type="submit">Load store</button>
+            </form>
+            <p id="store-status"></p>
+            <div id="store-contents"></div>
+        </section>
+
+        <section style="margin-top: 2rem;">
+            <h2>X (Twitter) bookmarklet</h2>
+            <p>Drag this link to your bookmarks bar, then click it on an open X thread or timeline in your logged-in browser:</p>
+            <p><a id="x-bookmarklet" href="#">Noöscope X Collector</a></p>
+        </section>
+    </main>
+    <script type="module" src="./run/main.js"></script>
+</body>
+</html>
