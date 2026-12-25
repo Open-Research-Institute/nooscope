@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script>document.documentElement.dataset.theme = localStorage.getItem('nooscope:theme') === 'light' ? 'light' : 'dark';</script>
+    <link rel="icon" type="image/png" href="./ori-icon.png">
+    <link rel="stylesheet" type="text/css" href="./style.css">
+    <title>Noöscope — Words</title>
+</head>
+<body class="min-h-screen flex flex-col">
+    <div class="prism-bar"></div>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a href="index.html" class="brand">
+                <img src="./ori-icon.png" alt="Noöscope">
+                <span class="brand-name">Noöscope</span>
+            </a>
+            <nav class="view-switch" aria-label="Views">
+                <a href="index.html">Collect</a>
+                <a href="viewer.html">Map</a>
+                <a href="lexicon.html" class="active">Words</a>
+            </nav>
+            <div class="topbar-right">
+                <button id="theme-toggle" type="button" class="ns-btn">◐ Light</button>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-4xl w-full mx-auto px-5 py-10 flex-1">
+        <div id="empty-state" class="ns-card max-w-md mx-auto my-8 text-center space-y-4">
+            <div class="space-y-1">
+                <h1 class="text-base font-semibold text-[var(--text)]">Open word counts</h1>
+                <p class="text-sm text-[var(--muted)]">
+                    Drop a word count file here or choose one from your computer.
+                </p>
+            </div>
+            <label for="load-file-input" class="ns-btn ns-btn-primary">Choose file</label>
+            <input type="file" id="load-file-input" accept=".json" class="hidden" />
+        </div>
+
+        <div id="status-area" class="text-xs text-[var(--muted)] mb-4"></div>
+        <div id="lexicon-content" class="hidden space-y-6"></div>
+    </main>
+
+    <script type="module" src="./lexicon/main.js"></script>
+</body>
+</html>

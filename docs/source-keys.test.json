@@ -1,0 +1,103 @@
+{
+  "version": "0.2",
+  "description": "Shared url -> source key test cases. Both server/ and client/ implementations must pass every case.",
+  "valid": [
+    {
+      "input": "https://news.ycombinator.com/item?id=41234567",
+      "collector": "hackernews",
+      "key": "hn-41234567"
+    },
+    {
+      "input": "  https://news.ycombinator.com/item?id=41234567&p=2#41234599  ",
+      "collector": "hackernews",
+      "key": "hn-41234567"
+    },
+    {
+      "input": "https://bsky.app/profile/alice.bsky.social/post/3kxyz123abc",
+      "collector": "bluesky",
+      "key": "bsky-alice.bsky.social-3kxyz123abc"
+    },
+    {
+      "input": "https://bsky.app/profile/Alice.Bsky.Social/post/3kXYZ123?utm_source=share",
+      "collector": "bluesky",
+      "key": "bsky-alice.bsky.social-3kXYZ123"
+    },
+    {
+      "input": "https://bsky.app/profile/did:plc:ewvi7nxzyoun6zhxrhs64oiz/post/3kxyz123abc",
+      "collector": "bluesky",
+      "key": "bsky-did_plc_ewvi7nxzyoun6zhxrhs64oiz-3kxyz123abc"
+    },
+    {
+      "input": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "collector": "youtube",
+      "key": "youtube-dQw4w9WgXcQ"
+    },
+    {
+      "input": "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s&list=PL123",
+      "collector": "youtube",
+      "key": "youtube-dQw4w9WgXcQ"
+    },
+    {
+      "input": "https://youtu.be/dQw4w9WgXcQ?si=abc123",
+      "collector": "youtube",
+      "key": "youtube-dQw4w9WgXcQ"
+    },
+    {
+      "input": "https://youtube.com/shorts/dQw4w9WgXcQ",
+      "collector": "youtube",
+      "key": "youtube-dQw4w9WgXcQ"
+    },
+    {
+      "input": "https://www.youtube.com/embed/dQw4w9WgXcQ",
+      "collector": "youtube",
+      "key": "youtube-dQw4w9WgXcQ"
+    },
+    {
+      "input": "https://www.youtube.com/live/dQw4w9WgXcQ?feature=share",
+      "collector": "youtube",
+      "key": "youtube-dQw4w9WgXcQ"
+    },
+    {
+      "input": "https://x.com/VisakanV",
+      "collector": "x",
+      "key": "x-visakanv"
+    },
+    {
+      "input": "https://twitter.com/visakanv/",
+      "collector": "x",
+      "key": "x-visakanv"
+    },
+    {
+      "input": "https://x.com/visakanv",
+      "options": { "from": "2024-01-01", "to": "2024-12-31" },
+      "collector": "x",
+      "key": "x-visakanv-2024-01-01..2024-12-31"
+    },
+    {
+      "input": "https://example.substack.com",
+      "collector": "substack",
+      "key": "substack-example.substack.com"
+    },
+    {
+      "input": "https://Example.Substack.com/p/some-article-slug?utm_source=email",
+      "collector": "substack",
+      "key": "substack-example.substack.com"
+    },
+    {
+      "input": "https://www.astralcodexten.com/p/some-post",
+      "options": { "collector": "substack" },
+      "collector": "substack",
+      "key": "substack-www.astralcodexten.com"
+    }
+  ],
+  "invalid": [
+    { "input": "", "reason": "empty string" },
+    { "input": "not a url", "reason": "malformed URL" },
+    { "input": "https://news.ycombinator.com/news", "reason": "HN URL without item id" },
+    { "input": "https://news.ycombinator.com/item?id=abc", "reason": "HN non-numeric id" },
+    { "input": "https://bsky.app/profile/alice.bsky.social", "reason": "Bluesky profile without post id" },
+    { "input": "https://www.youtube.com/watch", "reason": "YouTube watch without v param" },
+    { "input": "https://substack.com/@someone", "reason": "substack.com root is not a publication" },
+    { "input": "https://example.com/article", "reason": "unknown domain without explicit collector" }
+  ]
+}

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script>document.documentElement.dataset.theme = localStorage.getItem('nooscope:theme') === 'light' ? 'light' : 'dark';</script>
+    <link rel="icon" type="image/png" href="./ori-icon.png">
+    <link rel="stylesheet" type="text/css" href="./style.css">
+    <title>Noöscope</title>
+</head>
+<body class="min-h-screen flex flex-col">
+    <div class="prism-bar"></div>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a href="index.html" class="brand">
+                <img src="./ori-icon.png" alt="Noöscope">
+                <span class="brand-name">Noöscope</span>
+            </a>
+            <nav class="view-switch" aria-label="Views">
+                <a href="index.html" class="active">Collect</a>
+                <a href="viewer.html">Map</a>
+                <a href="lexicon.html">Words</a>
+            </nav>
+            <div class="topbar-right">
+                <button id="theme-toggle" type="button" class="ns-btn">◐ Light</button>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-4xl w-full mx-auto px-5 py-10 flex-1 space-y-6">
+        <div class="space-y-1.5">
+            <h1 class="text-2xl font-semibold tracking-tight text-[var(--text)]">Explore internet conversations.</h1>
+            <p class="text-sm text-[var(--muted)]">Save posts from a link, open a shared collection, or explore them as a map or word count.</p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
+            <section class="ns-card space-y-4">
+                <div class="flex items-center justify-between gap-2">
+                    <h2 class="text-base font-semibold tracking-tight text-[var(--text)]">Collect from a link</h2>
+                    <span id="key-preview" class="text-xs text-[var(--muted)]"></span>
+                </div>
+                <p class="text-sm text-[var(--muted)]">
+                    Paste a Hacker News, Bluesky, or YouTube link to download its posts. For Substack or Community Archive, use a Noöscope server link.
+                </p>
+                <form id="collect-form" class="space-y-3">
+                    <input id="source-url" class="ns-input" type="url" required placeholder="Paste a link..." />
+                    <div id="youtube-key-wrap" class="hidden">
+                        <input id="youtube-key" class="ns-input" type="password" placeholder="Your YouTube API key (stays in your browser)" />
+                    </div>
+                    <div class="flex items-center justify-between gap-3">
+                        <button type="submit" class="ns-btn ns-btn-primary">Collect posts</button>
+                        <span id="detected-collector" class="text-xs text-[var(--muted)]"></span>
+                    </div>
+                </form>
+                <p id="collect-status" class="text-xs text-[var(--muted)] min-h-[1.1rem]"></p>
+            </section>
+
+            <section class="ns-card space-y-4">
+                <h2 class="text-base font-semibold tracking-tight text-[var(--text)]">Open a collection</h2>
+                <p class="text-sm text-[var(--muted)]">
+                    Enter a link to a Noöscope server to browse its saved posts, maps, and word counts, including Substack and Community Archive collections.
+                </p>
+                <form id="store-form" class="flex gap-2">
+                    <input id="store-url" class="ns-input flex-1" type="url" required placeholder="http://127.0.0.1:8787" />
+                    <button type="submit" class="ns-btn ns-btn-primary shrink-0">Open</button>
+                </form>
+                <p id="store-status" class="text-xs text-[var(--muted)] min-h-[1.1rem]"></p>
+                <div id="store-contents" class="space-y-4"></div>
+            </section>
+        </div>
+
+        <section class="ns-card flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div class="space-y-1">
+                <h2 class="text-base font-semibold tracking-tight text-[var(--text)]">Save from X</h2>
+                <p class="text-sm text-[var(--muted)]">
+                    Drag this button to your bookmarks bar, then click it on any open X thread or timeline.
+                </p>
+            </div>
+            <a id="x-bookmarklet" href="#" class="ns-btn shrink-0">Save X posts</a>
+        </section>
+    </main>
+
+    <footer class="py-6">
+        <div class="max-w-4xl mx-auto px-5 text-center text-xs text-[var(--muted)]">
+            Made by <a href="https://openresearchinstitute.org" target="_blank" rel="noopener noreferrer" class="text-[var(--text-2)] hover:text-[var(--text)] underline underline-offset-4">Open Research Institute</a>
+        </div>
+    </footer>
+
+    <script type="module" src="./run/main.js"></script>
+</body>
+</html>

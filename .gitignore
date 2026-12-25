@@ -1,36 +1,22 @@
 # Dependencies
-/node_modules
-/zips
-/dist
+node_modules/
+
+# Build & generated artifacts
+client/dist/
+client/generated/
+
+# Local store & caches
+store/
 data/
+.cache/
 
-# Vite build output
-/dist
-
-# Generated bookmarklet bundles (npm run build:bookmarklets)
-/src/generated
-
-# Embedding cache for scripts/embed.mjs / scripts/pipeline.mjs
-/.cache
-
-# IDE / Editor specific
-.vscode/
-.DS_Store
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
-
-# Log files
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-lock.yaml
-
-# Environment variables
+# Environment files
 .env
 .env.local
 .env.*.local
 
-data.html
+# OS / Editor
+.DS_Store
+.vscode/
+*.sw?
+npm-debug.log*

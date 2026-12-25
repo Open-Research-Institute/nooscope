@@ -1,0 +1,17 @@
+{
+  "name": "nooscope-server",
+  "version": "0.2.0",
+  "type": "module",
+  "bin": {
+    "nooscope": "./bin/nooscope.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "ml-matrix": "^6.15.0",
+    "stemmer": "^2.0.1",
+    "tsne": "^1.0.1",
+    "umap-js": "^1.4.0"
+  }
+}
