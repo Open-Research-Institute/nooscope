@@ -4,11 +4,12 @@ on:
   push:
     branches:
       - main
+  pull_request:
   workflow_dispatch:
 
 jobs:
   build:
-    name: Build client
+    name: Test and build
     runs-on: ubuntu-latest
 
     steps:
@@ -35,7 +36,7 @@ jobs:
           path: ./client/dist
 
   deploy:
-    name: Deploy
+    name: Deploy web app
     needs: build
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
@@ -52,3 +53,13 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./dist
+
+  deploy-server:
+    name: Deploy server
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Tell the server to pull main
+        run: curl --fail-with-body -sS --max-time 300 -X POST https://nooscope.openresearchinstitute.org/deploy

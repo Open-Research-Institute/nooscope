@@ -73,12 +73,14 @@ Keep the server bound to `127.0.0.1:8787` and let a reverse proxy (Caddy or Ngin
 ### Place code, data, CLI symlink, and secrets
 
 ```bash
-sudo mkdir -p /var/lib/nooscope
-sudo chown "$USER:$USER" /var/lib/nooscope
+sudo mkdir -p /srv/nooscope /var/lib/nooscope
+sudo chown "$USER:" /srv/nooscope /var/lib/nooscope
+git clone https://github.com/Open-Research-Institute/nooscope.git /srv/nooscope
+(cd /srv/nooscope/server && npm ci --omit=dev)
 sudo ln -sf /srv/nooscope/server/bin/nooscope.mjs /usr/local/bin/nooscope
 ```
 
-Put your environment variables in `/etc/nooscope.env` and lock down its permissions:
+Put your environment variables in `/etc/nooscope.env` readable only by root and you:
 
 ```bash
 sudo tee /etc/nooscope.env >/dev/null <<'EOF'
@@ -89,7 +91,8 @@ OPENAI_API_KEY=sk-...
 YOUTUBE_API_KEY=...
 CA_API_KEY=cak_...
 EOF
-sudo chmod 600 /etc/nooscope.env
+sudo chown "root:$(id -gn)" /etc/nooscope.env
+sudo chmod 640 /etc/nooscope.env
 ```
 
 ### Add a `systemd` service
@@ -147,6 +150,14 @@ nooscope derive map substack-example.substack.com -m umap
 ```
 
 No server restart is needed — `index.json` updates atomically after every command.
+
+### Updating the code
+
+```bash
+cd /srv/nooscope && git pull && (cd server && npm ci --omit=dev) && sudo systemctl restart nooscope
+```
+
+To have the server follow `main` by itself, see [deploy/README.md](../deploy/README.md), which is how `nooscope.openresearchinstitute.org` runs.
 
 ---
 

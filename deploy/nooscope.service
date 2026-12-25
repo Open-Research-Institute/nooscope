@@ -1,0 +1,12 @@
+[Unit]
+Description=Nooscope store
+After=network.target
+
+[Service]
+User=nooscope
+EnvironmentFile=/etc/nooscope.env
+ExecStart=/usr/bin/node /srv/nooscope/server/bin/nooscope.mjs serve
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

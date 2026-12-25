@@ -1,0 +1,12 @@
+[Unit]
+Description=Nooscope deploy hook
+After=network.target
+
+[Service]
+User=nooscope
+Environment=npm_config_cache=/tmp/nooscope-npm
+ExecStart=/usr/bin/node /srv/nooscope/deploy/hook.mjs
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
