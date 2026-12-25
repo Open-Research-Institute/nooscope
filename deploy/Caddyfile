@@ -1,0 +1,4 @@
+nooscope.openresearchinstitute.org {
+	reverse_proxy /deploy 127.0.0.1:8788
+	reverse_proxy 127.0.0.1:8787
+}
