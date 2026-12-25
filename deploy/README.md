@@ -21,6 +21,7 @@ cd ../deploy
 
 # Let the deploy script restart the site, and nothing else
 echo 'nooscope ALL=(root) NOPASSWD: /usr/bin/systemctl restart nooscope' | sudo tee /etc/sudoers.d/nooscope
+sudo chmod 440 /etc/sudoers.d/nooscope
 
 sudo ln -sf /srv/nooscope/server/bin/nooscope.mjs /usr/local/bin/nooscope
 sudo cp nooscope.service nooscope-deploy.service /etc/systemd/system/
