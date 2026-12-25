@@ -45,7 +45,13 @@ test('CLI derive lexicon accepts shorthand source key and ls lists store', async
 
         // Re-collecting the same URL without --refresh skips without hitting the network
         const skipped = await runCli(['collect', 'https://news.ycombinator.com/item?id=42', '-s', dir]);
-        assert.match(skipped.stdout, /already collected at sources\/hn-42\/messages\.json — pass --refresh to re-collect/);
+        assert.match(skipped.stdout, /already collected at sources\/hn-42\/messages\.json: 1 messages, 2026-12-24T10:00:00Z — pass --refresh to re-collect/);
+
+        // A partial snapshot says so
+        const partial = buildSnapshot({ ...snap.context, report: { complete: false, stoppedEarly: 'reached limit of 1' } }, snap.messages);
+        await writeSnapshot(dir, 'hn-42', partial, { overwrite: true });
+        const skippedPartial = await runCli(['collect', 'https://news.ycombinator.com/item?id=42', '-s', dir]);
+        assert.match(skippedPartial.stdout, /\(partial: reached limit of 1\) — pass --refresh/);
     } finally {
         await fsp.rm(dir, { recursive: true, force: true });
     }

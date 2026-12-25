@@ -5,6 +5,8 @@ import { threadToMessages as bskyToMessages } from '../collectors/bluesky/thread
 import { commentsToMessages as ytToMessages } from '../collectors/youtube/commentsToMessages.mjs';
 import { htmlToText } from '../collectors/substack/htmlToText.mjs';
 import { tweetsToMessages } from '../collectors/communityarchive/tweetsToMessages.mjs';
+import { collect as collectSubstack } from '../collectors/substack/collect.mjs';
+import { collect as collectCommunityArchive } from '../collectors/communityarchive/collect.mjs';
 
 test('HN reparents surviving replies past deleted comments', () => {
     const itemsById = new Map([
@@ -58,4 +60,33 @@ test('Community Archive skips retweets by default and links in-batch replies', (
     assert.equal(skipped.length, 1);
     assert.equal(messages[1].parent, '10');
     assert.deepEqual(messages[0].children, ['11']);
+});
+
+const jsonResponse = (body) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body });
+
+test('Substack marks a snapshot partial only when the limit cut it short', async (t) => {
+    let nextCursor = null;
+    t.mock.method(globalThis, 'fetch', async (url) => jsonResponse(String(url).includes('/archive?')
+        ? { posts: [{ slug: 'a', audience: 'everyone' }], nextCursor }
+        : { id: 1, slug: 'a', title: 'A', body_html: '<p>Hi</p>' }));
+    const collect = () => collectSubstack({ url: 'https://x.substack.com', maxPosts: 1 });
+
+    assert.equal((await collect()).context.report.complete, true);
+    nextCursor = 'more';
+    const { report } = (await collect()).context;
+    assert.equal(report.complete, false);
+    assert.equal(report.stoppedEarly, 'reached limit of 1');
+});
+
+test('Community Archive marks a snapshot partial only when the limit cut it short', async (t) => {
+    t.mock.method(globalThis, 'fetch', async () => jsonResponse({
+        data: ['1', '2'].map((tweet_id) => ({ tweet_id, username: 'alice', full_text: 'hi' })),
+    }));
+    const collect = (maxTweets) => collectCommunityArchive({ url: 'https://x.com/alice', apiKey: 'cak_test', maxTweets });
+
+    assert.equal((await collect(2)).context.report.complete, true);
+    const { context, messages } = await collect(1);
+    assert.equal(messages.length, 1);
+    assert.equal(context.report.complete, false);
+    assert.equal(context.report.stoppedEarly, 'reached limit of 1');
 });

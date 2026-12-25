@@ -173,6 +173,11 @@ async function resolveSnapshotPath(storeDir, input) {
     return path.posix.join('sources', input, chosen);
 }
 
+// Collectors set report.complete to false when a limit or an error cut them short.
+function partialNote({ context }) {
+    return context.report?.complete === false ? ` (partial: ${context.report.stoppedEarly})` : '';
+}
+
 async function main() {
     loadEnv();
 
@@ -259,7 +264,8 @@ async function main() {
         });
         const existingPath = snapshotPath(resolvedKey);
         if (!flags.refresh && await storeFileExists(storeDir, existingPath)) {
-            console.log(`already collected at ${existingPath} — pass --refresh to re-collect`);
+            const { data } = await readStoreFile(storeDir, existingPath);
+            console.log(`already collected at ${existingPath}: ${data.messages.length} messages, ${data.context.collectedAt}${partialNote(data)} — pass --refresh to re-collect`);
             return;
         }
         const max = flags.max ? Number(flags.max) : Infinity;
@@ -272,7 +278,7 @@ async function main() {
             onLog: (m) => console.log(`[collect] ${m}`),
         });
         const written = await writeSnapshot(storeDir, key, snapshot, { overwrite: Boolean(flags.refresh) });
-        console.log(`saved ${written.path} (key: ${key}, ${snapshot.messages.length} messages, ${written.bytes} bytes)`);
+        console.log(`saved ${written.path} (key: ${key}, ${snapshot.messages.length} messages, ${written.bytes} bytes)${partialNote(snapshot)}`);
         return;
     }
 

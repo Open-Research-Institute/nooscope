@@ -57,7 +57,7 @@ A snapshot is one immutable collection of messages from a source.
 - `collector` — collector name (`"hackernews"`, `"bluesky"`, `"youtube"`, `"substack"`, `"communityarchive"`, `"twitter"`).
 - `source` — URL or structured object identifying where this snapshot came from.
 - `collectedAt` — required; ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) when collection completed.
-- `report` — optional; collector run diagnostics (counts, skipped items, errors). Never silently discarded.
+- `report` — optional; collector run diagnostics (counts, skipped items, errors). Never silently discarded. When a limit or an error cuts a collection short, `report.complete` is `false` and `report.stoppedEarly` says why.
 
 ---
 
@@ -103,7 +103,7 @@ A store is a plain directory of static JSON files so any static host, local disk
 ### Snapshot filenames
 
 - Each source defaults to `sources/<key>/messages.json` so any store collecting the same thread writes to the same predictable path and can be reused directly.
-- Running `nooscope collect` when `sources/<key>/messages.json` already exists skips the network fetch and prints a reminder to pass `--refresh` if you want to overwrite it.
+- Running `nooscope collect` when `sources/<key>/messages.json` already exists skips the network fetch and prints what is there (message count, `collectedAt`, and whether it is partial) with a reminder to pass `--refresh` if you want to overwrite it.
 - To preserve an older capture before refreshing, rename the existing file inside `sources/<key>/` (e.g. `2026-12-24.json`). `index.json` tracks every `.json` file under `sources/<key>/`, and `context.collectedAt` inside each file records when it was captured.
 
 ### Derived filenames

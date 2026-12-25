@@ -76,7 +76,10 @@ export async function collect({ url, maxPosts = Infinity, onLog, onProgress } = 
             onLog?.(`page ${page}: ${posts.length} posts (${listed} listed, ${messages.length} collected)`);
 
             for (const meta of posts) {
-                if (messages.length >= maxPosts) break;
+                if (messages.length >= maxPosts) {
+                    stoppedEarly = `reached limit of ${maxPosts}`;
+                    break;
+                }
                 if (meta.audience !== FREE_AUDIENCE) {
                     skipped.push({ slug: meta.slug, reason: `paid (${meta.audience})` });
                     continue;
@@ -95,6 +98,7 @@ export async function collect({ url, maxPosts = Infinity, onLog, onProgress } = 
                 onProgress?.(makeSnapshot('still running'), { pageDone: true });
             }
         } while (cursor && messages.length < maxPosts);
+        if (cursor) stoppedEarly = `reached limit of ${maxPosts}`;
     } catch (err) {
         stoppedEarly = err.message;
     }

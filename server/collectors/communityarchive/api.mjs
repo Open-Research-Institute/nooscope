@@ -78,7 +78,10 @@ export function createClient({ apiKey, onLog } = {}) {
             onLog?.(`page ${page}: +${data.length} tweets (${tweets.length} total)`);
             cursor = body?.next_cursor || undefined;
         } while (cursor && tweets.length < maxTweets);
-        return tweets.slice(0, maxTweets);
+        return {
+            tweets: tweets.slice(0, maxTweets),
+            truncated: Boolean(cursor) || tweets.length > maxTweets,
+        };
     }
 
     return {

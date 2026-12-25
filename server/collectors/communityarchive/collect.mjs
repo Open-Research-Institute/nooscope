@@ -23,7 +23,7 @@ export async function collect({
     const startedAt = new Date().toISOString();
 
     onLog?.(`fetching Community Archive tweets for @${account}...`);
-    const tweets = await client.accountTweets(
+    const { tweets, truncated } = await client.accountTweets(
         { account, since: from, until: to },
         { maxTweets },
     );
@@ -36,6 +36,8 @@ export async function collect({
         fetched: tweets.length,
         kept: messages.length,
         skipped,
+        complete: !truncated,
+        ...(truncated ? { stoppedEarly: `reached limit of ${maxTweets}` } : {}),
     };
 
     return buildSnapshot(
