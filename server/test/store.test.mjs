@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { buildSnapshot } from '../lib/format.mjs';
+import { buildSnapshot, compareMessages } from '../lib/format.mjs';
 import { writeSnapshot, writeDerived, readStoreFile, syncFromRemote } from '../lib/store.mjs';
 import { startStoreServer } from '../lib/http.mjs';
 
@@ -43,6 +43,13 @@ test('writeSnapshot writes messages.json, refuses overwrite by default, and supp
     } finally {
         await fsp.rm(dir, { recursive: true, force: true });
     }
+});
+
+test('compareMessages matches by id and rejects missing or duplicate ids', () => {
+    const [a, b, c] = ['a', 'b', 'c'].map((id) => ({ id, text: id }));
+    assert.deepEqual(compareMessages([a, b], [{ ...b, text: 'edited' }, c]), { onlyLocal: [a], onlyRemote: [c] });
+    assert.throws(() => compareMessages([a, a], [a]), /duplicate message id "a"/);
+    assert.throws(() => compareMessages([a], [{ text: 'no id' }]), /without an id/);
 });
 
 test('HTTP server serves store read-only with CORS and supports syncFromRemote', async () => {
@@ -90,6 +97,30 @@ test('HTTP server serves store read-only with CORS and supports syncFromRemote',
         const resynced = await syncFromRemote(localDir, base);
         assert.equal(resynced.downloaded, 0);
         assert.equal(resynced.skipped, 2);
+        assert.equal(resynced.differing, 0);
+
+        // A snapshot refreshed on the remote is reported, but kept unless overwrite: true
+        const refreshed = buildSnapshot({ ...snap.context, collectedAt: '2026-12-24T12:00:00Z' }, [
+            ...snap.messages,
+            { id: '1000', author: 'alice', text: 'new reply', timestamp: '2026-12-24T11:30:00Z', parent: '999' },
+        ]);
+        await writeSnapshot(remoteDir, 'hn-999', refreshed, { overwrite: true });
+        const localCollectedAt = async () =>
+            (await readStoreFile(localDir, snapEntry.path)).data.context.collectedAt;
+
+        const logs = [];
+        const kept = await syncFromRemote(localDir, base, { onLog: (m) => logs.push(m) });
+        assert.match(logs.join('\n'), /1 only in remote, 0 only in local/);
+        assert.equal(kept.downloaded, 0);
+        assert.equal(kept.skipped, 1);
+        assert.equal(kept.differing, 1);
+        assert.equal(await localCollectedAt(), '2026-12-24T11:00:00Z');
+
+        const overwritten = await syncFromRemote(localDir, base, { overwrite: true });
+        assert.equal(overwritten.downloaded, 1);
+        assert.equal(overwritten.differing, 0);
+        assert.equal(await localCollectedAt(), '2026-12-24T12:00:00Z');
+        assert.equal(overwritten.index.sources[0].collectedAt, '2026-12-24T12:00:00Z');
     } finally {
         if (srv) await new Promise((r) => srv.server.close(r));
         await fsp.rm(remoteDir, { recursive: true, force: true });

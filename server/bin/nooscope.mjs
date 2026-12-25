@@ -99,9 +99,11 @@ Examples:
     sync: `Usage: nooscope sync <remote-store-url> [options]
 
 Download missing snapshots and derived views from another store, verifying SHA-256 hashes.
+Local snapshots that differ from the remote are reported and kept unless you pass --refresh.
 
 Options:
   -s, --store <dir>          Store directory (default: $NOOSCOPE_STORE or ./store)
+      --refresh              Overwrite local snapshots that differ from the remote
   -h, --help                 Show this help
 
 Example:
@@ -233,8 +235,14 @@ async function main() {
             console.error(HELP.sync);
             process.exit(1);
         }
-        const res = await syncFromRemote(storeDir, remote, { onLog: (m) => console.log(m) });
+        const res = await syncFromRemote(storeDir, remote, {
+            overwrite: Boolean(flags.refresh),
+            onLog: (m) => console.log(m),
+        });
         console.log(`sync complete: ${res.downloaded} downloaded, ${res.skipped} already present`);
+        if (res.differing > 0) {
+            console.log(`${res.differing} local snapshot(s) differ from the remote — pass --refresh to overwrite them`);
+        }
         return;
     }
 

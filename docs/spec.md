@@ -41,7 +41,7 @@ A snapshot is one immutable collection of messages from a source.
 
 ### Message fields
 
-- `id` — required; assigned by the collector, unique within the snapshot.
+- `id` — required; the platform's own stable identifier (HN item id, tweet id, Bluesky URI, ...), unique within the snapshot. The same message must get the same `id` in every snapshot, because `sync` matches messages across stores by `id`.
 - `author` — string (handle, username, or display name).
 - `text` — string (plain text body).
 - `timestamp` — ISO-8601 UTC string when known, or `null`.
@@ -152,7 +152,7 @@ Lists every file in the store along with its SHA-256 content hash, byte size, an
 ### Reading and syncing
 
 - **Read:** fetch `index.json`, then fetch only the `sources/...` or `derived/...` files needed.
-- **Sync:** fetch the remote store's `index.json`, compare `path` entries against the local store, download missing files, verify `sha256`, and rebuild local `index.json`. Existing files are never overwritten.
+- **Sync:** fetch the remote store's `index.json`, compare `path` entries against the local store, download missing files, verify `sha256`, and rebuild local `index.json`. For `sources/` files that exist in both stores, compare `sha256`: for any that differ, match messages by `id` and report what each side is missing, and overwrite them only when explicitly asked (`--refresh`).
 
 ---
 

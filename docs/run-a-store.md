@@ -158,7 +158,7 @@ No server restart is needed — `index.json` updates atomically after every comm
 nooscope sync https://store.example.org
 ```
 
-`sync` compares `index.json`, downloads only files you do not already have, verifies every file's SHA-256 hash, and rebuilds your local `index.json`. Existing files are never overwritten.
+`sync` compares `index.json`, downloads only files you do not already have, verifies every file's SHA-256 hash, and rebuilds your local `index.json`. Local snapshots that differ from the remote are kept, and `sync` reports how many messages each side is missing (matched by message `id`); pass `--refresh` to overwrite them with the remote's version.
 
 ### Host without running a server at all
 

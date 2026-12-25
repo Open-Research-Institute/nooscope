@@ -45,6 +45,27 @@ export function validateSnapshot(data) {
     return data;
 }
 
+function indexMessagesById(messages) {
+    const byId = new Map();
+    for (const msg of messages) {
+        if (!msg.id) throw new Error('Cannot compare snapshots: found a message without an id.');
+        if (byId.has(msg.id)) throw new Error(`Cannot compare snapshots: duplicate message id "${msg.id}".`);
+        byId.set(msg.id, msg);
+    }
+    return byId;
+}
+
+// Matches messages across two snapshots of the same source by id, which must be
+// the platform's own stable identifier. Returns the messages unique to each side.
+export function compareMessages(localMessages, remoteMessages) {
+    const local = indexMessagesById(localMessages);
+    const remote = indexMessagesById(remoteMessages);
+    return {
+        onlyLocal: localMessages.filter((msg) => !remote.has(msg.id)),
+        onlyRemote: remoteMessages.filter((msg) => !local.has(msg.id)),
+    };
+}
+
 export function messagesToViewerItems(messages, sourceIndex = 0) {
     return messages.map((msg) => ({
         id: msg.id,

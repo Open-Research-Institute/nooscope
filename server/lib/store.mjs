@@ -6,7 +6,7 @@
 import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { SPEC_VERSION, validateSnapshot } from './format.mjs';
+import { SPEC_VERSION, compareMessages, validateSnapshot } from './format.mjs';
 
 export const DEFAULT_SNAPSHOT_FILENAME = 'messages.json';
 
@@ -177,9 +177,21 @@ export async function rebuildIndex(storeDir) {
     return index;
 }
 
+function describeDifference(relPath, local, remote) {
+    const { onlyLocal, onlyRemote } = compareMessages(local.messages, remote.messages);
+    const side = (snap) => `${snap.messages.length} messages, collected ${snap.context.collectedAt}`;
+    return [
+        `kept local ${relPath} (differs from remote)`,
+        `  local:  ${side(local)}`,
+        `  remote: ${side(remote)}`,
+        `  ${onlyRemote.length} only in remote, ${onlyLocal.length} only in local`,
+    ].join('\n');
+}
+
 // Pulls missing files from a remote store URL into storeDir.
-// Never overwrites existing files; verifies SHA-256 on every downloaded file.
-export async function syncFromRemote(storeDir, remoteUrl, { fetchImpl = fetch, onLog } = {}) {
+// Existing snapshots that differ from the remote are reported, and only replaced
+// with { overwrite: true }. TODO: merge them by message id instead. Verifies SHA-256 on every downloaded file.
+export async function syncFromRemote(storeDir, remoteUrl, { overwrite = false, fetchImpl = fetch, onLog } = {}) {
     const base = remoteUrl.replace(/\/$/, '');
     const res = await fetchImpl(`${base}/index.json`);
     if (!res.ok) throw new Error(`Failed to fetch ${base}/index.json (${res.status})`);
@@ -188,18 +200,24 @@ export async function syncFromRemote(storeDir, remoteUrl, { fetchImpl = fetch, o
     const entries = [...(remoteIndex.sources || []), ...(remoteIndex.derived || [])];
     let downloaded = 0;
     let skipped = 0;
+    let differing = 0;
 
     for (const entry of entries) {
         if (!entry.path || entry.path.includes('..') || (!entry.path.startsWith('sources/') && !entry.path.startsWith('derived/'))) {
             throw new Error(`Refusing unsafe remote path: "${entry.path}"`);
         }
         const dest = path.join(storeDir, entry.path);
-        try {
-            await fsp.access(dest);
-            skipped++;
-            continue;
-        } catch (err) {
-            if (err.code !== 'ENOENT') throw err;
+        let localBuf = null;
+        if (await storeFileExists(storeDir, entry.path)) {
+            localBuf = await fsp.readFile(dest);
+            // Derived paths already identify their inputs and settings, and their bytes
+            // vary by derivedAt, so only snapshots are compared by content.
+            const differs = entry.path.startsWith('sources/') && entry.sha256
+                && sha256Buffer(localBuf) !== entry.sha256;
+            if (!differs) {
+                skipped++;
+                continue;
+            }
         }
 
         const fileRes = await fetchImpl(`${base}/${entry.path}`);
@@ -211,11 +229,18 @@ export async function syncFromRemote(storeDir, remoteUrl, { fetchImpl = fetch, o
                 throw new Error(`SHA-256 mismatch for ${entry.path}: expected ${entry.sha256}, got ${actual}`);
             }
         }
+        if (localBuf && !overwrite) {
+            const local = validateSnapshot(JSON.parse(localBuf.toString('utf8')));
+            const remote = validateSnapshot(JSON.parse(buf.toString('utf8')));
+            onLog?.(describeDifference(entry.path, local, remote));
+            differing++;
+            continue;
+        }
         await atomicWriteFile(dest, buf);
         downloaded++;
         onLog?.(`synced ${entry.path} (${buf.length} bytes)`);
     }
 
     const index = await rebuildIndex(storeDir);
-    return { downloaded, skipped, index };
+    return { downloaded, skipped, differing, index };
 }
