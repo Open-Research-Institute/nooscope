@@ -39,7 +39,7 @@ jobs:
     name: Deploy web app
     needs: build
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.repository == 'Open-Research-Institute/nooscope'
 
     steps:
       - name: Download artifact
@@ -58,7 +58,7 @@ jobs:
     name: Deploy server
     needs: build
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.repository == 'Open-Research-Institute/nooscope'
 
     steps:
       - name: Tell the server to pull main
